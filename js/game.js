@@ -20,9 +20,9 @@ import {
   getDamageMultiplier,
   ENEMY_DEFS,
   WAVES
-} from "./config.js?v=0.1";
-import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.1";
-import { sfx } from "./audio.js?v=0.1";
+} from "./config.js?v=0.1.1";
+import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.1.1";
+import { sfx } from "./audio.js?v=0.1.1";
 
 function isoDistance(x0, y0, x1, y1) {
   return Math.hypot(x1 - x0, (y1 - y0) / ISO_Y_RATIO);
@@ -62,11 +62,33 @@ class SectorAegisGame {
     this.canvas = document.getElementById("gameCanvas");
     this.stageWrap = document.getElementById("stage-wrap");
     this.cam = { scale: 1, minScale: 1, maxScale: 2, tx: 0, ty: 0 };
+    this.tg = null;
+    this.initTelegramMiniApp();
     this.renderer = new GameRenderer(this.canvas);
     this.resetState();
     this.initCamera();
     this.bindEvents();
     this.start();
+  }
+
+  initTelegramMiniApp() {
+    try {
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (!tg) return;
+      this.tg = tg;
+      tg.ready();
+      tg.expand();
+      if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
+      if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#0d1219");
+      if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#0d1219");
+      tg.onEvent?.("viewportChanged", () => this.updateCameraBounds(false));
+    } catch (_) {}
+  }
+
+  haptic(style = "light") {
+    try {
+      this.tg?.HapticFeedback?.impactOccurred?.(style);
+    } catch (_) {}
   }
 
   initCamera() {
@@ -320,6 +342,7 @@ class SectorAegisGame {
           this.state.hoveredPadId = pad.id;
           this.selectPad(pad.id);
           sfx.playUiSelect();
+          this.haptic("light");
         } else {
           this.state.hoveredPadId = null;
           if (this.state.selectedPadId !== null) sfx.playUiClick();
@@ -558,6 +581,7 @@ class SectorAegisGame {
     });
 
     sfx.playBuild();
+    this.haptic("medium");
     this.addFloatingText(pad.x, pad.y - 52, `-${cost}⚡`, def.color);
     this.state.previewBuildType = null;
     this.closeContextPanel();
@@ -579,6 +603,7 @@ class SectorAegisGame {
     tower.fireGlow = 1.0;
 
     sfx.playUpgrade();
+    this.haptic("medium");
     this.addFloatingText(tower.x, tower.y - 65, `${def.name.toUpperCase()} УР. ${tower.level}!`, def.color);
     this.syncHud();
     this.renderContextPanel();
@@ -669,7 +694,7 @@ class SectorAegisGame {
         const cost = d.levels[0].cost;
         const canAfford = d.ready && this.state.credits >= cost;
         const isArmed = this.state.previewBuildType === tId;
-        const iconHtml = `<img class="slot-thumb" src="assets/towers/icon_${tId}.png?v=0.1" alt="${d.name}" />`;
+        const iconHtml = `<img class="slot-thumb" src="assets/towers/icon_${tId}.webp?v=0.1.1" alt="${d.name}" />`;
 
         return `
           <button class="build-slot ${!d.ready ? "soon" : canAfford ? "" : "locked"} ${isArmed ? "armed" : ""}" data-tower="${tId}" ${!d.ready ? "disabled" : ""}>
@@ -2063,6 +2088,7 @@ class SectorAegisGame {
     this.state.coreHp = Math.max(0, this.state.coreHp - dmg);
     this.state.coreHitTimer = 1.0;
     sfx.playCoreHit();
+    this.haptic("heavy");
 
     for (let k = 0; k < 18; k++) {
       if (this.state.coreSparks.length >= 75) break;

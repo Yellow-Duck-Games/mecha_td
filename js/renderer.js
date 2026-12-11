@@ -14,7 +14,7 @@ import {
   getBaseOffset,
   getTurretOffset,
   getTurretAnimConfig
-} from "./config.js?v=0.1";
+} from "./config.js?v=0.1.1";
 
 export function angleToDir8(dx, dy) {
   const deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
@@ -72,7 +72,7 @@ export class GameRenderer {
   }
 
   async loadAssets() {
-    const res = await fetch("assets/manifest.json?v=0.1");
+    const res = await fetch("assets/manifest.json?v=0.1.1");
     const manifest = await res.json();
     const entries = [];
 
@@ -100,7 +100,7 @@ export class GameRenderer {
       entries.push(["pad_idle", ph.pad_idle]);
       entries.push(["pad_active", ph.pad_active]);
       entries.push(["plasma_base", ph.base]);
-      entries.push(["plasma_base_front", "assets/towers/plasma_base_front.png"]);
+      entries.push(["plasma_base_front", "assets/towers/plasma_base_front.webp"]);
       entries.push(["plasma_lv1_anim", ph.lv1_anim]);
       entries.push(["plasma_lv2_anim", ph.lv2_anim]);
       entries.push(["plasma_slug_12f", ph.slug_12f || ph.slug]);
@@ -122,19 +122,19 @@ export class GameRenderer {
     if (manifest.vfx?.explosion) {
       entries.push(["vfx_explosion", manifest.vfx.explosion.path]);
     }
-    entries.push(["volumetric_fog", "assets/vfx/volumetric_fog.png"]);
-    entries.push(["vulcan_lv1_anim", "assets/towers/vulcan_lv1_anim_8x6.png"]);
-    entries.push(["vulcan_lv2_anim", "assets/towers/vulcan_lv2_anim_8x6.png"]);
-    entries.push(["tesla_lv1_anim", "assets/towers/tesla_lv1_anim_1x12.png"]);
-    entries.push(["tesla_lv2_anim", "assets/towers/tesla_lv2_anim_1x12.png"]);
-    entries.push(["gauss_lv1_anim", "assets/towers/gauss_lv1_anim_8x8.png"]);
-    entries.push(["gauss_lv2_anim", "assets/towers/gauss_lv2_anim_8x8.png"]);
+    entries.push(["volumetric_fog", "assets/vfx/volumetric_fog.webp"]);
+    entries.push(["vulcan_lv1_anim", "assets/towers/vulcan_lv1_anim_8x6.webp"]);
+    entries.push(["vulcan_lv2_anim", "assets/towers/vulcan_lv2_anim_8x6.webp"]);
+    entries.push(["tesla_lv1_anim", "assets/towers/tesla_lv1_anim_1x12.webp"]);
+    entries.push(["tesla_lv2_anim", "assets/towers/tesla_lv2_anim_1x12.webp"]);
+    entries.push(["gauss_lv1_anim", "assets/towers/gauss_lv1_anim_8x8.webp"]);
+    entries.push(["gauss_lv2_anim", "assets/towers/gauss_lv2_anim_8x8.webp"]);
 
     try {
       const [vmRes, tmRes, gmRes] = await Promise.all([
-        fetch("assets/towers/vulcan_muzzles.json?v=0.1"),
-        fetch("assets/towers/tesla_meta.json?v=0.1"),
-        fetch("assets/towers/gauss_muzzles.json?v=0.1")
+        fetch("assets/towers/vulcan_muzzles.json?v=0.1.1"),
+        fetch("assets/towers/tesla_meta.json?v=0.1.1"),
+        fetch("assets/towers/gauss_muzzles.json?v=0.1.1")
       ]);
       if (vmRes.ok) this.vulcanMuzzles = await vmRes.json();
       if (tmRes.ok) this.teslaMeta = await tmRes.json();
@@ -159,7 +159,7 @@ export class GameRenderer {
               this.loadProgress = done / entries.length;
               resolve();
             };
-            img.src = src + "?v=0.1";
+            img.src = src + "?v=0.1.1";
           })
       )
     );

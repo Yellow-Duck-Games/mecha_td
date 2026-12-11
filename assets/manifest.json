@@ -1,14 +1,14 @@
 {
   "map": {
     "ground": {
-      "path": "assets/map/map_ground_clean.png",
+      "path": "assets/map/map_ground_clean.webp",
       "width": 1920,
       "height": 1080
     }
   },
   "portal_vfx": {
-    "frame": "assets/props/warp_portal_frame.png",
-    "vortex_24f": "assets/vfx/warp_vortex_24f.png",
+    "frame": "assets/props/warp_portal_frame.webp",
+    "vortex_24f": "assets/vfx/warp_vortex_24f.webp",
     "aperture": {
       "cx": 201.8,
       "cy": 182.8,
@@ -16,18 +16,18 @@
       "minR": 102.8,
       "angleRad": 2.232
     },
-    "rimlight": "assets/props/warp_portal_rimlight.png"
+    "rimlight": "assets/props/warp_portal_rimlight.webp"
   },
   "core_vfx": {
-    "energy_16f": "assets/vfx/core_energy_16f.png",
-    "energy_orange_16f": "assets/vfx/core_energy_orange_16f.png",
-    "energy_red_16f": "assets/vfx/core_energy_red_16f.png",
-    "rimlight": "assets/props/command_core_rimlight.png",
-    "rimlight_orange": "assets/props/command_core_rimlight_orange.png",
-    "rimlight_red": "assets/props/command_core_rimlight_red.png",
-    "body_orange": "assets/props/command_core_orange.png",
-    "body_red": "assets/props/command_core_red.png",
-    "body_ruined": "assets/props/command_core_ruined.png",
+    "energy_16f": "assets/vfx/core_energy_16f.webp",
+    "energy_orange_16f": "assets/vfx/core_energy_orange_16f.webp",
+    "energy_red_16f": "assets/vfx/core_energy_red_16f.webp",
+    "rimlight": "assets/props/command_core_rimlight.webp",
+    "rimlight_orange": "assets/props/command_core_rimlight_orange.webp",
+    "rimlight_red": "assets/props/command_core_rimlight_red.webp",
+    "body_orange": "assets/props/command_core_orange.webp",
+    "body_red": "assets/props/command_core_red.webp",
+    "body_ruined": "assets/props/command_core_ruined.webp",
     "crown": {
       "cx": 220.1,
       "cy": 108.0,
@@ -36,11 +36,11 @@
     }
   },
   "plasma_hero": {
-    "pad_idle": "assets/towers/plasma_pad_idle.png",
-    "pad_active": "assets/towers/plasma_pad_active.png",
-    "base": "assets/towers/plasma_base.png",
-    "lv1_anim": "assets/towers/plasma_lv1_anim_8x12.png",
-    "lv2_anim": "assets/towers/plasma_lv2_anim_8x12.png",
+    "pad_idle": "assets/towers/plasma_pad_idle.webp",
+    "pad_active": "assets/towers/plasma_pad_active.webp",
+    "base": "assets/towers/plasma_base.webp",
+    "lv1_anim": "assets/towers/plasma_lv1_anim_8x12.webp",
+    "lv2_anim": "assets/towers/plasma_lv2_anim_8x12.webp",
     "muzzles": {
       "lv1": [
         [
@@ -175,19 +175,19 @@
         ]
       ]
     },
-    "slug_12f": "assets/vfx/plasma_slug_12f.png",
-    "muzzle_16f": "assets/vfx/plasma_muzzle_16f.png",
-    "splash_16f": "assets/vfx/plasma_splash_16f.png"
+    "slug_12f": "assets/vfx/plasma_slug_12f.webp",
+    "muzzle_16f": "assets/vfx/plasma_muzzle_16f.webp",
+    "splash_16f": "assets/vfx/plasma_splash_16f.webp"
   },
   "props": {
     "warp_portal": {
-      "path": "assets/props/warp_portal.png",
+      "path": "assets/props/warp_portal.webp",
       "w": 384,
       "h": 384,
       "pivotY": 340
     },
     "command_core": {
-      "path": "assets/props/command_core.png",
+      "path": "assets/props/command_core.webp",
       "w": 420,
       "h": 420,
       "pivotY": 365
@@ -195,28 +195,28 @@
   },
   "enemies": {
     "scout_drone": {
-      "path": "assets/enemies/scout_drone_8dir.png",
+      "path": "assets/enemies/scout_drone_8dir.webp",
       "cols": 8,
       "rows": 6,
       "frameW": 256,
       "frameH": 256
     },
     "assault_mech": {
-      "path": "assets/enemies/assault_mech_8dir.png",
+      "path": "assets/enemies/assault_mech_8dir.webp",
       "cols": 8,
       "rows": 6,
       "frameW": 256,
       "frameH": 256
     },
     "siege_behemoth": {
-      "path": "assets/enemies/siege_behemoth_8dir.png",
+      "path": "assets/enemies/siege_behemoth_8dir.webp",
       "cols": 8,
       "rows": 6,
       "frameW": 256,
       "frameH": 256
     },
     "tire_walker": {
-      "path": "assets/enemies/tire_walker_8dir.png",
+      "path": "assets/enemies/tire_walker_8dir.webp",
       "cols": 8,
       "rows": 6,
       "frameW": 256,
@@ -225,7 +225,7 @@
   },
   "vfx": {
     "explosion": {
-      "path": "assets/vfx/explosion_4f.png",
+      "path": "assets/vfx/explosion_4f.webp",
       "frameW": 256,
       "frameH": 256,
       "frames": 4
