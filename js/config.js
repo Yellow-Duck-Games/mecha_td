@@ -478,24 +478,34 @@ export const DEFAULT_TURRET_OFFSETS = {
   ]
 };
 
-export function loadTurretOffsets() {
+let _cachedTurretOffsets = null;
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === TURRET_OFFSETS_STORAGE_KEY) _cachedTurretOffsets = null;
+  });
+}
+
+export function loadTurretOffsets(forceReload = false) {
+  if (_cachedTurretOffsets && !forceReload) return _cachedTurretOffsets;
   try {
     const raw = localStorage.getItem(TURRET_OFFSETS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.lv1) && parsed.lv1.length === 8 && Array.isArray(parsed.lv2) && parsed.lv2.length === 8) {
-        if (!parsed.base) parsed.base = { dx: 0, dy: 0 };
+        if (!parsed.base) parsed.base = { dx: -4, dy: 3 };
         if (!parsed.anim) parsed.anim = { ...DEFAULT_TURRET_OFFSETS.anim };
-        return parsed;
+        _cachedTurretOffsets = parsed;
+        return _cachedTurretOffsets;
       }
     }
   } catch (_) {}
-  return {
+  _cachedTurretOffsets = {
     base: { ...DEFAULT_TURRET_OFFSETS.base },
     anim: { ...DEFAULT_TURRET_OFFSETS.anim },
     lv1: DEFAULT_TURRET_OFFSETS.lv1.map((o) => ({ ...o })),
     lv2: DEFAULT_TURRET_OFFSETS.lv2.map((o) => ({ ...o }))
   };
+  return _cachedTurretOffsets;
 }
 
 export function getBaseOffset() {

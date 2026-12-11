@@ -14,7 +14,7 @@ import {
   getBaseOffset,
   getTurretOffset,
   getTurretAnimConfig
-} from "./config.js?v=0.1.2";
+} from "./config.js?v=0.1.3";
 
 export function angleToDir8(dx, dy) {
   const deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
@@ -24,7 +24,16 @@ export function angleToDir8(dx, dy) {
 export class GameRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d");
+    this.ctx = canvas.getContext("2d", { alpha: false });
+    this.isMobile =
+      /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "") ||
+      Boolean(window.matchMedia?.("(pointer: coarse)")?.matches && Math.min(window.screen?.width || 1920, window.screen?.height || 1080) <= 920);
+    // Mobile Render Scale: 1280x720 internal buffer on phones (2.25x fewer pixels, still sharper than phone CSS width!)
+    this.renderScale = this.isMobile ? 2 / 3 : 1.0;
+    if (this.isMobile) {
+      this.canvas.width = Math.round(VIRTUAL_W * this.renderScale);
+      this.canvas.height = Math.round(VIRTUAL_H * this.renderScale);
+    }
     this.images = {};
     this.enemyMeta = {};
     this.muzzles = { lv1: [], lv2: [] };
@@ -39,6 +48,59 @@ export class GameRenderer {
     this.loaded = false;
     this.loadProgress = 0;
     this.puffTex = this.createSmokePuffTexture(128);
+    // Pre-baked radial textures eliminate 100+ per-frame createRadialGradient allocations on iOS/Android!
+    this.texShadow = this.makeRadialSprite(64, [
+      [0, "rgba(2, 4, 9, 0.68)"],
+      [0.62, "rgba(2, 4, 9, 0.30)"],
+      [1, "rgba(2, 4, 9, 0)"]
+    ]);
+    this.texDust = this.makeRadialSprite(48, [
+      [0, "rgba(135, 125, 112, 0.9)"],
+      [0.6, "rgba(95, 88, 78, 0.45)"],
+      [1, "rgba(70, 65, 58, 0)"]
+    ]);
+    this.texExhaust = this.makeRadialSprite(48, [
+      [0, "rgba(28, 26, 30, 0.95)"],
+      [0.6, "rgba(45, 42, 48, 0.5)"],
+      [1, "rgba(25, 25, 30, 0)"]
+    ]);
+    this.texFlashAmber = this.makeRadialSprite(64, [
+      [0, "rgba(255, 252, 225, 0.95)"],
+      [0.4, "rgba(255, 175, 50, 0.65)"],
+      [1, "rgba(255, 95, 15, 0)"]
+    ]);
+    this.texFlashCyan = this.makeRadialSprite(64, [
+      [0, "rgba(245, 253, 255, 0.92)"],
+      [0.45, "rgba(75, 215, 255, 0.55)"],
+      [1, "rgba(25, 110, 255, 0)"]
+    ]);
+    this.vignetteCanvas = this.createVignetteTexture();
+  }
+
+  makeRadialSprite(size, stops) {
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const g = c.getContext("2d");
+    const r = size * 0.5;
+    const grad = g.createRadialGradient(r, r, 1, r, r, r);
+    for (const [off, col] of stops) grad.addColorStop(off, col);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  createVignetteTexture() {
+    const c = document.createElement("canvas");
+    c.width = 480;
+    c.height = 270;
+    const g = c.getContext("2d");
+    const vig = g.createRadialGradient(240, 135, 172, 240, 135, 312);
+    vig.addColorStop(0, "rgba(4, 8, 15, 0)");
+    vig.addColorStop(1, "rgba(4, 8, 15, 0.28)");
+    g.fillStyle = vig;
+    g.fillRect(0, 0, 480, 270);
+    return c;
   }
 
   createSmokePuffTexture(size = 128) {
@@ -72,7 +134,7 @@ export class GameRenderer {
   }
 
   async loadAssets() {
-    const res = await fetch("assets/manifest.json?v=0.1.1");
+    const res = await fetch("assets/manifest.json?v=0.1.3");
     const manifest = await res.json();
     const entries = [];
 
@@ -132,9 +194,9 @@ export class GameRenderer {
 
     try {
       const [vmRes, tmRes, gmRes] = await Promise.all([
-        fetch("assets/towers/vulcan_muzzles.json?v=0.1.1"),
-        fetch("assets/towers/tesla_meta.json?v=0.1.1"),
-        fetch("assets/towers/gauss_muzzles.json?v=0.1.1")
+        fetch("assets/towers/vulcan_muzzles.json?v=0.1.3"),
+        fetch("assets/towers/tesla_meta.json?v=0.1.3"),
+        fetch("assets/towers/gauss_muzzles.json?v=0.1.3")
       ]);
       if (vmRes.ok) this.vulcanMuzzles = await vmRes.json();
       if (tmRes.ok) this.teslaMeta = await tmRes.json();
@@ -159,7 +221,7 @@ export class GameRenderer {
               this.loadProgress = done / entries.length;
               resolve();
             };
-            img.src = src + "?v=0.1.1";
+            img.src = src + "?v=0.1.3";
           })
       )
     );
@@ -215,6 +277,7 @@ export class GameRenderer {
 
   render(state, nowSec) {
     const ctx = this.ctx;
+    ctx.setTransform(this.renderScale, 0, 0, this.renderScale, 0, 0);
     ctx.clearRect(0, 0, VIRTUAL_W, VIRTUAL_H);
 
     if (!this.loaded) {
@@ -709,15 +772,9 @@ export class GameRenderer {
       yList.push({
         sortY: tower.y,
         draw: () => {
-          // 1. Основа (Stationary radial bunker collar with soft silhouette contact shadow)
+          // 1. Основа (Zero shadowBlur for smooth 60 FPS on mobile iOS/Android!)
           if (baseImg) {
-            ctx.save();
-            ctx.shadowColor = "rgba(2, 5, 10, 0.72)";
-            ctx.shadowBlur = 10;
-            ctx.shadowOffsetX = 6;
-            ctx.shadowOffsetY = 5;
             ctx.drawImage(baseImg, tf.bx, tf.by, tf.bw, tf.bh);
-            ctx.restore();
           }
 
           // 1b. Magnetic Levitation Field Glow inside the circular bunker shaft (color-keyed per tower!)
@@ -763,10 +820,6 @@ export class GameRenderer {
                 ctx.rect(tf.tx - 40, tDrawY - 40, tf.tw + 80, (tf.by + 118 * tf.bsc * tf.bsy) - (tDrawY - 40));
                 ctx.clip();
               }
-              ctx.shadowColor = "rgba(2, 5, 10, 0.58)";
-              ctx.shadowBlur = 8;
-              ctx.shadowOffsetX = 5;
-              ctx.shadowOffsetY = 7;
               ctx.drawImage(animImg, 0, animFrame * tm.fh, tm.fw, tm.fh, tf.tx, tDrawY, tf.tw, tDrawH);
 
               // Live electric corona sparks & crackling micro-arcs around the Tesla discharge orb!
@@ -815,10 +868,6 @@ export class GameRenderer {
                 ctx.rect(tf.tx - 40, tf.ty - 40, tf.tw + 80, (tf.by + 118 * tf.bsc * tf.bsy) - (tf.ty - 40));
                 ctx.clip();
               }
-              ctx.shadowColor = "rgba(2, 5, 10, 0.58)";
-              ctx.shadowBlur = 8;
-              ctx.shadowOffsetX = 5;
-              ctx.shadowOffsetY = 7;
               ctx.drawImage(
                 animImg,
                 tower.dir8 * 320,
@@ -898,22 +947,12 @@ export class GameRenderer {
           const dx = enemy.x - dw / 2;
           const dy = enemy.y - dh * 0.84;
 
-          // Siege Tank has its own true track-hugging contact shadow baked directly into its sprite (NO mismatched oval!);
-          // Spider & Mech use tight contact shadows under feet.
+          // Fast pre-baked contact shadow under Spider & Mech (ZERO per-frame createRadialGradient!)
           if (enemy.type !== "siege_behemoth") {
-            ctx.save();
-            const shRx = enemy.type === "assault_mech" ? 26 : 22;
+            const shRx = enemy.type === "assault_mech" ? 28 : 24;
             const shRy = shRx * ISO_Y_RATIO;
-            const shY = enemy.type === "assault_mech" ? enemy.y - 6 : enemy.y - 9;
-            const aoGrad = ctx.createRadialGradient(enemy.x + 4, shY + 2, 3, enemy.x + 4, shY + 2, shRx * 1.12);
-            aoGrad.addColorStop(0, "rgba(2, 4, 9, 0.65)");
-            aoGrad.addColorStop(0.62, "rgba(2, 4, 9, 0.30)");
-            aoGrad.addColorStop(1, "rgba(2, 4, 9, 0)");
-            ctx.fillStyle = aoGrad;
-            ctx.beginPath();
-            ctx.ellipse(enemy.x + 4, shY + 2, shRx * 1.12, shRy * 1.08, 0.08, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
+            const shY = enemy.type === "assault_mech" ? enemy.y - 4 : enemy.y - 7;
+            ctx.drawImage(this.texShadow, enemy.x + 4 - shRx, shY - shRy, shRx * 2, shRy * 2);
           }
 
           // Crisp single-frame PBR sprite render (ZERO ghosting / ZERO double-leg crossfade!)
@@ -983,16 +1022,9 @@ export class GameRenderer {
       const px = pad.x - pw / 2;
       const py = pad.y - ph / 2;
 
-      // Soft silhouette-exact octagonal contact shadow (no mismatched oval!)
       if (tower) {
-        // Powered-up Emerald Plasma Mounting Pad!
-        ctx.save();
-        ctx.shadowColor = "rgba(2, 5, 10, 0.72)";
-        ctx.shadowBlur = 10;
-        ctx.shadowOffsetX = 5;
-        ctx.shadowOffsetY = 5;
+        // Powered-up Mounting Pad (no software shadowBlur for 60 FPS mobile!)
         ctx.drawImage(actImg, px, py, pw, ph);
-        ctx.restore();
         if (tower.level >= 2 || isSelected || isHovered || tower.fireGlow > 0) {
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
@@ -1004,14 +1036,7 @@ export class GameRenderer {
           ctx.restore();
         }
       } else {
-        // Dormant Mounting Pad (crossfades emerald LEDs smoothly on hover/selection!)
-        ctx.save();
-        ctx.shadowColor = "rgba(2, 5, 10, 0.72)";
-        ctx.shadowBlur = 10;
-        ctx.shadowOffsetX = 5;
-        ctx.shadowOffsetY = 5;
         ctx.drawImage(idleImg, px, py, pw, ph);
-        ctx.restore();
         if (isSelected || isHovered || state.previewBuildType) {
           ctx.save();
           ctx.globalAlpha = isSelected ? 0.85 : hoverPulse * 0.7;
@@ -1085,26 +1110,16 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Road dust puffs kicked up by enemy feet/treads + dark diesel exhaust from Siege Tanks!
+    // Road dust puffs & diesel exhaust (fast pre-baked sprite blits — ZERO per-frame gradients!)
     if (state.enemyDust && state.enemyDust.length > 0) {
       ctx.save();
       for (const ed of state.enemyDust) {
         const a = Math.sin(ed.progress * Math.PI) * ed.opacity;
-        if (a <= 0.005) continue;
-        const g = ctx.createRadialGradient(ed.x, ed.y, 1, ed.x, ed.y, ed.r);
-        if (ed.exhaust) {
-          g.addColorStop(0, `rgba(28, 26, 30, ${a})`);
-          g.addColorStop(0.6, `rgba(45, 42, 48, ${a * 0.55})`);
-          g.addColorStop(1, "rgba(25, 25, 30, 0)");
-        } else {
-          g.addColorStop(0, `rgba(135, 125, 112, ${a})`);
-          g.addColorStop(0.6, `rgba(95, 88, 78, ${a * 0.5})`);
-          g.addColorStop(1, "rgba(70, 65, 58, 0)");
-        }
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(ed.x, ed.y, ed.r, 0, Math.PI * 2);
-        ctx.fill();
+        if (a <= 0.01) continue;
+        ctx.globalAlpha = a;
+        const tex = ed.exhaust ? this.texExhaust : this.texDust;
+        const d = ed.r * 2;
+        ctx.drawImage(tex, ed.x - ed.r, ed.y - ed.r, d, d);
       }
       ctx.restore();
     }
@@ -1226,8 +1241,6 @@ export class GameRenderer {
     // Rank 3 (Elite): crisp crimson-gold star above the 3 chevrons!
     if (rank >= 3) {
       ctx.fillStyle = "#ff5264";
-      ctx.shadowColor = "rgba(255, 80, 96, 0.9)";
-      ctx.shadowBlur = 6;
       const sy = -8.5;
       ctx.beginPath();
       for (let k = 0; k < 5; k++) {
@@ -1292,7 +1305,7 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // 0b. Rotary Vulcan Starburst Muzzle Flashes
+    // 0b. Rotary Vulcan Starburst Muzzle Flashes (pre-baked sprite!)
     if (state.vulcanFlashes && state.vulcanFlashes.length > 0) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
@@ -1300,16 +1313,10 @@ export class GameRenderer {
         const a = Math.max(0, 1 - vf.progress);
         const r = (14 + vf.progress * 10) * (vf.scale || 1);
         ctx.save();
+        ctx.globalAlpha = a;
         ctx.translate(vf.x, vf.y);
         ctx.rotate(vf.angle);
-        const g = ctx.createRadialGradient(4, 0, 1, 8, 0, r * 1.45);
-        g.addColorStop(0, `rgba(255, 252, 225, ${a * 0.95})`);
-        g.addColorStop(0.4, `rgba(255, 175, 50, ${a * 0.65})`);
-        g.addColorStop(1, "rgba(255, 95, 15, 0)");
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.ellipse(8, 0, r * 1.5, r * 0.62, 0, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(this.texFlashAmber, 8 - r * 1.5, -r * 0.62, r * 3.0, r * 1.24);
         ctx.restore();
       }
       ctx.restore();
@@ -1418,15 +1425,11 @@ export class GameRenderer {
           strokePolyline(bPts);
         }
 
-        // Electric impact flash halo on the struck enemy!
-        const fg = ctx.createRadialGradient(bolt.x1, bolt.y1, 2, bolt.x1, bolt.y1, 34 * (0.6 + 0.5 * fade));
-        fg.addColorStop(0, `rgba(245, 253, 255, ${a * 0.92})`);
-        fg.addColorStop(0.45, `rgba(75, 215, 255, ${a * 0.55})`);
-        fg.addColorStop(1, "rgba(25, 110, 255, 0)");
-        ctx.fillStyle = fg;
-        ctx.beginPath();
-        ctx.arc(bolt.x1, bolt.y1, 34 * (0.6 + 0.5 * fade), 0, Math.PI * 2);
-        ctx.fill();
+        // Electric impact flash halo on the struck enemy (pre-baked sprite!)
+        const fr = 34 * (0.6 + 0.5 * fade);
+        ctx.globalAlpha = a;
+        ctx.drawImage(this.texFlashCyan, bolt.x1 - fr, bolt.y1 - fr, fr * 2, fr * 2);
+        ctx.globalAlpha = 1;
       }
       ctx.restore();
     }
@@ -1666,28 +1669,27 @@ export class GameRenderer {
   }
 
   renderGroundFog(ctx, state, nowSec) {
-    // TRUE 2.5D LOW-ALTITUDE VOLUMETRIC GROUND FOG — drawn UNDER towers, enemies, portal & core
-    // so every 3D structure physically rises OUT of the drifting canyon mist!
-    const fogImg = this.images.volumetric_fog;
-    if (fogImg) {
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-
-      // Layer 1 (Ground-hugging FBM tendrils drifting SE under structures)
-      const sz1 = 768;
-      const ox1 = (nowSec * 22) % sz1;
-      const oy1 = (nowSec * 11) % sz1;
-      ctx.globalAlpha = 0.18;
-      for (let x = -sz1; x < VIRTUAL_W + sz1; x += sz1) {
-        for (let y = -sz1; y < VIRTUAL_H + sz1; y += sz1) {
-          ctx.drawImage(fogImg, x + ox1, y + oy1, sz1, sz1);
+    // Skip heavy full-screen multi-pass FBM fog on mobile devices for locked 60 FPS!
+    if (!this.isMobile) {
+      const fogImg = this.images.volumetric_fog;
+      if (fogImg) {
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+        const sz1 = 960;
+        const ox1 = (nowSec * 22) % sz1;
+        const oy1 = (nowSec * 11) % sz1;
+        ctx.globalAlpha = 0.16;
+        for (let x = -sz1; x < VIRTUAL_W; x += sz1) {
+          for (let y = -sz1; y < VIRTUAL_H; y += sz1) {
+            ctx.drawImage(fogImg, x + ox1, y + oy1, sz1, sz1);
+          }
         }
+        ctx.restore();
       }
-      ctx.restore();
     }
 
-    // Industrial Deck Vent Steam Wisps (rising from the map's metallic floor grates under units!)
-    if (this.puffTex && state.ventSteam && state.ventSteam.length > 0) {
+    // Industrial Deck Vent Steam Wisps (desktop only to keep iOS 60 FPS)
+    if (!this.isMobile && this.puffTex && state.ventSteam && state.ventSteam.length > 0) {
       ctx.save();
       ctx.globalCompositeOperation = "screen";
       for (const vs of state.ventSteam) {
@@ -1706,61 +1708,50 @@ export class GameRenderer {
   }
 
   renderAtmosphere(ctx, state, nowSec) {
-    // 1. Volumetric Rolling FBM Mist Layers drifting OVER towers, enemies & cliffs (enveloping 3D silhouettes!)
-    const fogImg = this.images.volumetric_fog;
-    if (fogImg) {
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-
-      // Mid-altitude billowing layer sweeping directly across turrets & units
-      const sz2 = 920;
-      const ox2 = (nowSec * 34 + 310) % sz2;
-      const oy2 = (nowSec * 15 + 180) % sz2;
-      ctx.globalAlpha = 0.26;
-      for (let x = -sz2; x < VIRTUAL_W + sz2; x += sz2) {
-        for (let y = -sz2; y < VIRTUAL_H + sz2; y += sz2) {
-          ctx.drawImage(fogImg, x + ox2, y + oy2, sz2, sz2);
+    // 1. Volumetric Rolling FBM Mist + Moonlight Shafts (Desktop only — saves ~30 megapixels/frame on iPhone!)
+    if (!this.isMobile) {
+      const fogImg = this.images.volumetric_fog;
+      if (fogImg) {
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+        const sz2 = 1024;
+        const ox2 = (nowSec * 34 + 310) % sz2;
+        const oy2 = (nowSec * 15 + 180) % sz2;
+        ctx.globalAlpha = 0.24;
+        for (let x = -sz2; x < VIRTUAL_W; x += sz2) {
+          for (let y = -sz2; y < VIRTUAL_H; y += sz2) {
+            ctx.drawImage(fogImg, x + ox2, y + oy2, sz2, sz2);
+          }
         }
+        ctx.restore();
       }
 
-      // High-altitude fast wispy veil for 3D parallax depth
-      const sz3 = 1220;
-      const ox3 = (nowSec * 52 + 520) % sz3;
-      const oy3 = (nowSec * 22 + 90) % sz3;
-      ctx.globalAlpha = 0.18;
-      for (let x = -sz3; x < VIRTUAL_W + sz3; x += sz3) {
-        for (let y = -sz3; y < VIRTUAL_H + sz3; y += sz3) {
-          ctx.drawImage(fogImg, x + ox3, y + oy3, sz3, sz3);
-        }
+      // 2. Subtle Diagonal Moonlight Volumetric Shafts
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      const shafts = [
+        { x: 340, w: 300, phase: 0.0 },
+        { x: 960, w: 360, phase: 2.1 },
+        { x: 1480, w: 280, phase: 4.3 }
+      ];
+      for (const sh of shafts) {
+        const breath = 0.032 + 0.018 * Math.sin(nowSec * 0.45 + sh.phase);
+        const sx = sh.x + Math.sin(nowSec * 0.2 + sh.phase) * 38;
+        const grad = ctx.createLinearGradient(sx, 0, sx + 420, VIRTUAL_H);
+        grad.addColorStop(0, `rgba(155, 208, 250, ${breath * 1.4})`);
+        grad.addColorStop(0.55, `rgba(110, 165, 225, ${breath * 0.7})`);
+        grad.addColorStop(1, "rgba(80, 130, 190, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(sx - sh.w * 0.5, 0);
+        ctx.lineTo(sx + sh.w * 0.5, 0);
+        ctx.lineTo(sx + sh.w * 0.75 + 420, VIRTUAL_H);
+        ctx.lineTo(sx - sh.w * 0.35 + 420, VIRTUAL_H);
+        ctx.closePath();
+        ctx.fill();
       }
       ctx.restore();
     }
-
-    // 2. Subtle Diagonal Moonlight Volumetric Shafts (top-left -> bottom-right, breathing gently)
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    const shafts = [
-      { x: 340, w: 300, phase: 0.0 },
-      { x: 960, w: 360, phase: 2.1 },
-      { x: 1480, w: 280, phase: 4.3 }
-    ];
-    for (const sh of shafts) {
-      const breath = 0.032 + 0.018 * Math.sin(nowSec * 0.45 + sh.phase);
-      const sx = sh.x + Math.sin(nowSec * 0.2 + sh.phase) * 38;
-      const grad = ctx.createLinearGradient(sx, 0, sx + 420, VIRTUAL_H);
-      grad.addColorStop(0, `rgba(155, 208, 250, ${breath * 1.4})`);
-      grad.addColorStop(0.55, `rgba(110, 165, 225, ${breath * 0.7})`);
-      grad.addColorStop(1, "rgba(80, 130, 190, 0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(sx - sh.w * 0.5, 0);
-      ctx.lineTo(sx + sh.w * 0.5, 0);
-      ctx.lineTo(sx + sh.w * 0.75 + 420, VIRTUAL_H);
-      ctx.lineTo(sx - sh.w * 0.35 + 420, VIRTUAL_H);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
 
     // 3. Subtle translucent cooling steam wisps rising softly from fired barrels
     if (this.puffTex && state.barrelSteam && state.barrelSteam.length > 0) {
@@ -1768,50 +1759,33 @@ export class GameRenderer {
       ctx.globalCompositeOperation = "screen";
       for (const bs of state.barrelSteam) {
         const a = Math.sin(bs.progress * Math.PI) * bs.opacity * 0.42;
-        if (a <= 0.005) continue;
-        ctx.save();
-        ctx.translate(bs.x, bs.y);
-        ctx.rotate(bs.rot);
+        if (a <= 0.01) continue;
         ctx.globalAlpha = Math.min(0.26, a);
         const d = bs.r * 1.8;
-        ctx.drawImage(this.puffTex, -bs.r * 0.9, -bs.r * 0.9, d, d);
-        ctx.restore();
+        ctx.drawImage(this.puffTex, bs.x - bs.r * 0.9, bs.y - bs.r * 0.9, d, d);
       }
       ctx.restore();
     }
 
-    // 4. Airborne Volcanic Dust Motes & Lit Ash drifting through the canyon air
+    // 4. Airborne Volcanic Dust Motes (fast fillRect — zero path tessellation!)
     if (state.dustMotes && state.dustMotes.length > 0) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      for (const dm of state.dustMotes) {
+      const step = this.isMobile ? 2 : 1;
+      for (let i = 0; i < state.dustMotes.length; i += step) {
+        const dm = state.dustMotes[i];
         const twinkle = 0.55 + 0.45 * Math.sin(nowSec * dm.twinkleSpd + dm.phase);
         const alpha = dm.baseAlpha * twinkle * 1.25;
-        const dPortal = Math.hypot(dm.x - 258, dm.y - 290);
-        const dCore = Math.hypot(dm.x - 1705, dm.y - 835);
-        if (dPortal < 340) {
-          ctx.fillStyle = `rgba(255, 155, 95, ${alpha * 1.45})`;
-        } else if (dCore < 380) {
-          const coreHp = state.coreHp;
-          const col = coreHp <= 3 ? "255, 110, 95" : coreHp <= 10 ? "255, 185, 95" : "130, 230, 255";
-          ctx.fillStyle = `rgba(${col}, ${alpha * 1.4})`;
-        } else {
-          ctx.fillStyle = `rgba(195, 222, 248, ${alpha})`;
-        }
-        ctx.beginPath();
-        ctx.arc(dm.x, dm.y, dm.size, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillStyle = `rgba(195, 222, 248, ${alpha})`;
+        const sz = dm.size * 2;
+        ctx.fillRect(dm.x - dm.size, dm.y - dm.size, sz, sz);
       }
       ctx.restore();
     }
 
-    // 5. Subtle Cinematic Depth Vignette framing the volcanic canyon
-    ctx.save();
-    const vig = ctx.createRadialGradient(VIRTUAL_W * 0.5, VIRTUAL_H * 0.5, VIRTUAL_W * 0.36, VIRTUAL_W * 0.5, VIRTUAL_H * 0.5, VIRTUAL_W * 0.65);
-    vig.addColorStop(0, "rgba(4, 8, 15, 0)");
-    vig.addColorStop(1, "rgba(4, 8, 15, 0.28)");
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
-    ctx.restore();
+    // 5. Pre-baked Cinematic Depth Vignette (ZERO per-frame gradient allocation!)
+    if (this.vignetteCanvas) {
+      ctx.drawImage(this.vignetteCanvas, 0, 0, VIRTUAL_W, VIRTUAL_H);
+    }
   }
 }

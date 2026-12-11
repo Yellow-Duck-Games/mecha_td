@@ -20,9 +20,9 @@ import {
   getDamageMultiplier,
   ENEMY_DEFS,
   WAVES
-} from "./config.js?v=0.1.2";
-import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.1.2";
-import { sfx } from "./audio.js?v=0.1.2";
+} from "./config.js?v=0.1.3";
+import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.1.3";
+import { sfx } from "./audio.js?v=0.1.3";
 
 function isoDistance(x0, y0, x1, y1) {
   return Math.hypot(x1 - x0, (y1 - y0) / ISO_Y_RATIO);
@@ -694,7 +694,7 @@ class SectorAegisGame {
         const cost = d.levels[0].cost;
         const canAfford = d.ready && this.state.credits >= cost;
         const isArmed = this.state.previewBuildType === tId;
-        const iconHtml = `<img class="slot-thumb" src="assets/towers/icon_${tId}.webp?v=0.1.1" alt="${d.name}" />`;
+        const iconHtml = `<img class="slot-thumb" src="assets/towers/icon_${tId}.webp?v=0.1.3" alt="${d.name}" />`;
 
         return `
           <button class="build-slot ${!d.ready ? "soon" : canAfford ? "" : "locked"} ${isArmed ? "armed" : ""}" data-tower="${tId}" ${!d.ready ? "disabled" : ""}>
