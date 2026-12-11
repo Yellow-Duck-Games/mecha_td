@@ -14,7 +14,7 @@ import {
   getBaseOffset,
   getTurretOffset,
   getTurretAnimConfig
-} from "./config.js?v=0.1.1";
+} from "./config.js?v=0.1.2";
 
 export function angleToDir8(dx, dy) {
   const deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;

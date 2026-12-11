@@ -20,9 +20,9 @@ import {
   getDamageMultiplier,
   ENEMY_DEFS,
   WAVES
-} from "./config.js?v=0.1.1";
-import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.1.1";
-import { sfx } from "./audio.js?v=0.1.1";
+} from "./config.js?v=0.1.2";
+import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.1.2";
+import { sfx } from "./audio.js?v=0.1.2";
 
 function isoDistance(x0, y0, x1, y1) {
   return Math.hypot(x1 - x0, (y1 - y0) / ISO_Y_RATIO);

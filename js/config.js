@@ -454,27 +454,27 @@ export const WAVES = [
 export const TURRET_OFFSETS_STORAGE_KEY = "aegis_turret_offsets_v2";
 
 export const DEFAULT_TURRET_OFFSETS = {
-  base: { dx: 0, dy: 0 },
-  anim: { deployRise: 28, levAmp: 3 },
+  base: { dx: -4, dy: 3 },
+  anim: { deployRise: 24, levAmp: 3 },
   lv1: [
-    { dx: 0, dy: 0 }, // 0: N (0°)
-    { dx: 0, dy: 0 }, // 1: NE (45°)
-    { dx: 0, dy: 0 }, // 2: E (90°)
-    { dx: 0, dy: 0 }, // 3: SE (135°)
-    { dx: 0, dy: 0 }, // 4: S (180°)
-    { dx: 0, dy: 0 }, // 5: SW (225°)
-    { dx: 0, dy: 0 }, // 6: W (270°)
-    { dx: 0, dy: 0 }  // 7: NW (315°)
+    { dx: 0, dy: -40 }, // 0: N (0°)
+    { dx: 0, dy: -40 }, // 1: NE (45°)
+    { dx: 0, dy: -40 }, // 2: E (90°)
+    { dx: 0, dy: -40 }, // 3: SE (135°)
+    { dx: 0, dy: -40 }, // 4: S (180°)
+    { dx: 0, dy: -40 }, // 5: SW (225°)
+    { dx: 0, dy: -40 }, // 6: W (270°)
+    { dx: 0, dy: -40 }  // 7: NW (315°)
   ],
   lv2: [
-    { dx: 0, dy: 0 },
-    { dx: 0, dy: 0 },
-    { dx: 0, dy: 0 },
-    { dx: 0, dy: 0 },
-    { dx: 0, dy: 0 },
-    { dx: 0, dy: 0 },
-    { dx: 0, dy: 0 },
-    { dx: 0, dy: 0 }
+    { dx: 0, dy: -40 },
+    { dx: 0, dy: -40 },
+    { dx: 0, dy: -40 },
+    { dx: 0, dy: -40 },
+    { dx: 0, dy: -40 },
+    { dx: 0, dy: -40 },
+    { dx: 0, dy: -40 },
+    { dx: 0, dy: -40 }
   ]
 };
 
