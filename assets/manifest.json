@@ -1,0 +1,234 @@
+{
+  "map": {
+    "ground": {
+      "path": "assets/map/map_ground_clean.png",
+      "width": 1920,
+      "height": 1080
+    }
+  },
+  "portal_vfx": {
+    "frame": "assets/props/warp_portal_frame.png",
+    "vortex_24f": "assets/vfx/warp_vortex_24f.png",
+    "aperture": {
+      "cx": 201.8,
+      "cy": 182.8,
+      "majR": 126.2,
+      "minR": 102.8,
+      "angleRad": 2.232
+    },
+    "rimlight": "assets/props/warp_portal_rimlight.png"
+  },
+  "core_vfx": {
+    "energy_16f": "assets/vfx/core_energy_16f.png",
+    "energy_orange_16f": "assets/vfx/core_energy_orange_16f.png",
+    "energy_red_16f": "assets/vfx/core_energy_red_16f.png",
+    "rimlight": "assets/props/command_core_rimlight.png",
+    "rimlight_orange": "assets/props/command_core_rimlight_orange.png",
+    "rimlight_red": "assets/props/command_core_rimlight_red.png",
+    "body_orange": "assets/props/command_core_orange.png",
+    "body_red": "assets/props/command_core_red.png",
+    "body_ruined": "assets/props/command_core_ruined.png",
+    "crown": {
+      "cx": 220.1,
+      "cy": 108.0,
+      "rx": 67.5,
+      "ry": 36.0
+    }
+  },
+  "plasma_hero": {
+    "pad_idle": "assets/towers/plasma_pad_idle.png",
+    "pad_active": "assets/towers/plasma_pad_active.png",
+    "base": "assets/towers/plasma_base.png",
+    "lv1_anim": "assets/towers/plasma_lv1_anim_8x12.png",
+    "lv2_anim": "assets/towers/plasma_lv2_anim_8x12.png",
+    "muzzles": {
+      "lv1": [
+        [
+          {
+            "x": 159.3,
+            "y": 35.1
+          }
+        ],
+        [
+          {
+            "x": 263.1,
+            "y": 66.5
+          }
+        ],
+        [
+          {
+            "x": 299.8,
+            "y": 133.6
+          }
+        ],
+        [
+          {
+            "x": 262.8,
+            "y": 191.8
+          }
+        ],
+        [
+          {
+            "x": 159.4,
+            "y": 244.5
+          }
+        ],
+        [
+          {
+            "x": 56.2,
+            "y": 191.8
+          }
+        ],
+        [
+          {
+            "x": 19.2,
+            "y": 133.6
+          }
+        ],
+        [
+          {
+            "x": 55.9,
+            "y": 66.5
+          }
+        ]
+      ],
+      "lv2": [
+        [
+          {
+            "x": 137.0,
+            "y": 34.0
+          },
+          {
+            "x": 182.8,
+            "y": 34.0
+          }
+        ],
+        [
+          {
+            "x": 249.9,
+            "y": 57.8
+          },
+          {
+            "x": 275.6,
+            "y": 76.6
+          }
+        ],
+        [
+          {
+            "x": 302.3,
+            "y": 114.0
+          },
+          {
+            "x": 302.2,
+            "y": 145.1
+          }
+        ],
+        [
+          {
+            "x": 277.2,
+            "y": 180.9
+          },
+          {
+            "x": 243.7,
+            "y": 200.2
+          }
+        ],
+        [
+          {
+            "x": 183.5,
+            "y": 243.5
+          },
+          {
+            "x": 136.3,
+            "y": 242.8
+          }
+        ],
+        [
+          {
+            "x": 42.8,
+            "y": 180.9
+          },
+          {
+            "x": 76.3,
+            "y": 200.2
+          }
+        ],
+        [
+          {
+            "x": 16.8,
+            "y": 145.1
+          },
+          {
+            "x": 16.7,
+            "y": 114.0
+          }
+        ],
+        [
+          {
+            "x": 43.3,
+            "y": 76.7
+          },
+          {
+            "x": 67.8,
+            "y": 58.3
+          }
+        ]
+      ]
+    },
+    "slug_12f": "assets/vfx/plasma_slug_12f.png",
+    "muzzle_16f": "assets/vfx/plasma_muzzle_16f.png",
+    "splash_16f": "assets/vfx/plasma_splash_16f.png"
+  },
+  "props": {
+    "warp_portal": {
+      "path": "assets/props/warp_portal.png",
+      "w": 384,
+      "h": 384,
+      "pivotY": 340
+    },
+    "command_core": {
+      "path": "assets/props/command_core.png",
+      "w": 420,
+      "h": 420,
+      "pivotY": 365
+    }
+  },
+  "enemies": {
+    "scout_drone": {
+      "path": "assets/enemies/scout_drone_8dir.png",
+      "cols": 8,
+      "rows": 6,
+      "frameW": 256,
+      "frameH": 256
+    },
+    "assault_mech": {
+      "path": "assets/enemies/assault_mech_8dir.png",
+      "cols": 8,
+      "rows": 6,
+      "frameW": 256,
+      "frameH": 256
+    },
+    "siege_behemoth": {
+      "path": "assets/enemies/siege_behemoth_8dir.png",
+      "cols": 8,
+      "rows": 6,
+      "frameW": 256,
+      "frameH": 256
+    },
+    "tire_walker": {
+      "path": "assets/enemies/tire_walker_8dir.png",
+      "cols": 8,
+      "rows": 6,
+      "frameW": 256,
+      "frameH": 256
+    }
+  },
+  "vfx": {
+    "explosion": {
+      "path": "assets/vfx/explosion_4f.png",
+      "frameW": 256,
+      "frameH": 256,
+      "frames": 4
+    }
+  }
+}

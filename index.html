@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="description" content="SECTOR AEGIS v0.1 — 2.5D Isometric Sci-Fi Tower Defense" />
+  <meta name="theme-color" content="#0d1219" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>SECTOR AEGIS v0.1 — Sci-Fi Tower Defense</title>
+  <link rel="stylesheet" href="css/style.css?v=0.1" />
+</head>
+<body>
+  <div id="game-shell">
+    <!-- CLEAN UNOBSTRUCTED PLAYFIELD STAGE (TOP) -->
+    <div id="stage-wrap" class="crt-on">
+      <canvas id="gameCanvas" width="1920" height="1080"></canvas>
+
+      <!-- SUBTLE CRT PHOSPHOR / APERTURE GRILLE OVERLAY -->
+      <div class="crt-overlay" aria-hidden="true"></div>
+
+      <!-- EXPLICIT PAUSE STATUS INDICATOR -->
+      <div class="pause-indicator" id="pauseIndicator" aria-live="polite">
+        <span class="pause-bars" aria-hidden="true"><span></span><span></span></span>
+        <span id="pauseIndicatorText">ПАУЗА</span>
+      </div>
+
+      <!-- WAVE ANNOUNCEMENT BANNER -->
+      <div class="wave-banner" id="waveBanner">ВОЛНА 1</div>
+
+      <!-- TOP-LEFT NEXT WAVE PREVIEW (Desktop) -->
+      <div class="wave-preview" id="wavePreview"></div>
+    </div>
+
+    <!-- BOTTOM BROADCAST-STYLE INSTRUMENT DECK (SVO-5800 Inspired, ~48px) -->
+    <div class="deck-bar" id="consoleRail">
+      <!-- Unified Dark VFD Display Window -->
+      <div class="vfd-window">
+        <div class="vfd-cell vfd-credits" title="Энергия">
+          <svg class="vfd-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5L3.5 9h4.2L6.5 14.5 12.5 7H8.3l1.2-5.5z" fill="currentColor"/></svg>
+          <span class="vfd-val" id="valCredits">210</span>
+        </div>
+
+        <div class="vfd-sep"></div>
+
+        <div class="vfd-cell vfd-core" id="pillCore" title="Целостность Ядра">
+          <span class="vfd-beacon" id="coreBeacon"></span>
+          <span class="vfd-val" id="valCore">20/20</span>
+          <span class="core-led-bar" id="coreLedBar" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </span>
+        </div>
+
+        <div class="vfd-sep"></div>
+
+        <div class="vfd-cell vfd-wave" title="Волна">
+          <span class="vfd-tag">W</span>
+          <span class="vfd-val" id="valWave">0/20</span>
+        </div>
+
+        <div class="vfd-sep vfd-pause-sep"></div>
+
+        <div class="vfd-cell vfd-pause-flag" id="vfdPauseFlag" title="Статус паузы">
+          <span>PAUSE</span>
+        </div>
+      </div>
+
+      <!-- Broadcast Monochrome Transport Key Cluster (SVO-5800 Silkscreen + Tactile Keys) -->
+      <div class="transport-cluster" id="controlDeck">
+        <div class="key-col key-col-play">
+          <span class="silk-lbl silk-play" id="btnStartWaveLabel">START W1</span>
+          <button class="deck-key key-play ready-pulse" id="btnStartWave" title="Запустить следующую волну [Space]">
+            <span class="key-timer-fill" id="btnStartWaveFill"></span>
+            <span class="key-led"></span>
+            <svg class="key-svg" viewBox="0 0 16 16" aria-hidden="true"><polygon points="4,2.5 13.5,8 4,13.5" fill="currentColor"/></svg>
+          </button>
+        </div>
+
+        <div class="key-col">
+          <span class="silk-lbl" id="btnSpeedLabel">F.FWD 1×</span>
+          <button class="deck-key key-ff" id="btnSpeed" title="Ускорение 2×" aria-pressed="false">
+            <span class="key-led"></span>
+            <svg class="key-svg" viewBox="0 0 18 16" aria-hidden="true">
+              <polygon points="2,3 9,8 2,13" fill="currentColor"/>
+              <polygon points="9,3 16,8 9,13" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="key-col">
+          <span class="silk-lbl" id="btnPauseLabel">PAUSE</span>
+          <button class="deck-key key-pause" id="btnPause" title="Пауза" aria-pressed="false">
+            <span class="key-led"></span>
+            <svg class="key-svg" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="3.5" y="2.8" width="3.2" height="10.4" rx="0.6" fill="currentColor"/>
+              <rect x="9.3" y="2.8" width="3.2" height="10.4" rx="0.6" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="key-col">
+          <span class="silk-lbl">AUDIO</span>
+          <button class="deck-key key-audio on" id="btnMute" title="Звук (Вкл/Выкл)" aria-pressed="true">
+            <span class="key-led"></span>
+            <svg class="key-svg audio-on-ico" viewBox="0 0 18 16" aria-hidden="true">
+              <path d="M2 6h3.2L9.5 2.5v11L5.2 10H2V6z" fill="currentColor"/>
+              <path d="M12 5.2a4 4 0 0 1 0 5.6M14.2 3.2a6.8 6.8 0 0 1 0 9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <svg class="key-svg audio-off-ico" viewBox="0 0 18 16" aria-hidden="true">
+              <path d="M2 6h3.2L9.5 2.5v11L5.2 10H2V6z" fill="currentColor"/>
+              <path d="M11.8 5.2l4.4 5.6M16.2 5.2l-4.4 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="key-col">
+          <span class="silk-lbl">CRT</span>
+          <button class="deck-key key-crt on" id="btnCrt" title="Эффект CRT-монитора (люминофор / сканлайны)" aria-pressed="true">
+            <span class="key-led"></span>
+            <svg class="key-svg" viewBox="0 0 18 16" aria-hidden="true">
+              <rect x="2" y="2.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M5 6h8M5 8.5h8M6.5 14h5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.85"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="key-col">
+          <span class="silk-lbl">RANK</span>
+          <button class="deck-key key-rank" id="btnRank" title="Звания башен (лычки ветеранов Red Alert 2): Вкл/Выкл" aria-pressed="false">
+            <span class="key-led"></span>
+            <svg class="key-svg" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 10.8L8 6.4l5 4.4M3 6.8L8 2.4l5 4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONTEXTUAL TURRET GUNNER CONSOLE (Docked cleanly above bottom deck!) -->
+    <div class="context-panel metal-plate" id="contextPanel">
+      <div class="panel-header">
+        <span class="panel-title" id="panelTitle">ПЛОЩАДКА</span>
+        <button class="close-btn" id="btnClosePanel" title="Закрыть [Esc]">✕</button>
+      </div>
+      <div id="panelBody"></div>
+    </div>
+
+    <!-- VICTORY / DEFEAT MODAL -->
+    <div class="modal-overlay" id="gameModal">
+      <div class="modal-box metal-plate">
+        <h2 id="modalTitle">ПОБЕДА</h2>
+        <p id="modalDesc"></p>
+        <div class="modal-actions">
+          <button class="deck-key key-play modal-key" id="btnModalEndless">
+            <span class="key-led"></span>
+            <span class="modal-key-txt">БЕСКОНЕЧНО</span>
+          </button>
+          <button class="deck-key key-pause modal-key" id="btnModalRestart">
+            <span class="key-led"></span>
+            <span class="modal-key-txt">ЗАНОВО</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/game.js?v=0.1"></script>
+</body>
+</html>
