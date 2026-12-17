@@ -1,11 +1,12 @@
 // ============================================================================
-// SECTOR AEGIS — Focused Hero Plasma Tower Engine (Zero-Recoil Barrel Animation)
+// SECTOR AEGIS — Core Game Engine (4-Level Towers, 9 Enemy Archetypes & WC3 Matrix UX)
 // ============================================================================
 
 import {
   VIRTUAL_W,
   VIRTUAL_H,
   ISO_Y_RATIO,
+  START_CREDITS,
   DIR8_VECS,
   ROAD_PATH,
   ROAD_PATHS,
@@ -13,21 +14,47 @@ import {
   WORLD_PROPS,
   TOWER_ORDER,
   TOWER_DEFS,
+  getTowerVisualTier,
   VETERANCY_RANKS,
   getTowerRank,
   ARMOR_TYPES,
   DAMAGE_TYPES,
+  SHIELD_DAMAGE_MULT,
   getDamageMultiplier,
   ENEMY_DEFS,
   WAVES
-} from "./config.js?v=0.1.3";
-import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.1.3";
-import { sfx } from "./audio.js?v=0.1.3";
+} from "./config.js?v=0.2.0";
+import { GameRenderer, angleToDir8 } from "./renderer.js?v=0.2.0";
+import { sfx } from "./audio.js?v=0.2.0";
+
+function setDomText(el, str) {
+  if (!el) return;
+  const s = String(str);
+  if (el._cachedTxt !== s) {
+    el._cachedTxt = s;
+    el.textContent = s;
+  }
+}
+
+function setDomClass(el, cls, active) {
+  if (!el) return;
+  const want = Boolean(active);
+  if (el.classList.contains(cls) !== want) {
+    el.classList.toggle(cls, want);
+  }
+}
 
 function isoDistance(x0, y0, x1, y1) {
   return Math.hypot(x1 - x0, (y1 - y0) / ISO_Y_RATIO);
 }
 
+function normalizeAngle(rad) {
+  while (rad > Math.PI) rad -= Math.PI * 2;
+  while (rad < -Math.PI) rad += Math.PI * 2;
+  return rad;
+}
+
+// Smoothly interpolates position AND tangent vector across road segments so walkers turn smoothly!
 function sampleRoad(dist, lateralOffset = 0, pathObj = ROAD_PATH) {
   const nodes = pathObj.nodes;
   if (dist <= 0) {
@@ -49,12 +76,29 @@ function sampleRoad(dist, lateralOffset = 0, pathObj = ROAD_PATH) {
   const b = nodes[hi];
   const segLen = Math.max(0.001, b.dist - a.dist);
   const t = (dist - a.dist) / segLen;
+  const rawDx = a.dx + (b.dx - a.dx) * t;
+  const rawDy = a.dy + (b.dy - a.dy) * t;
+  const dLen = Math.max(0.001, Math.hypot(rawDx, rawDy));
+  const dx = rawDx / dLen;
+  const dy = rawDy / dLen;
   return {
-    x: a.x + (b.x - a.x) * t - a.dy * lateralOffset,
-    y: a.y + (b.y - a.y) * t + a.dx * lateralOffset * ISO_Y_RATIO,
-    dx: a.dx,
-    dy: a.dy
+    x: a.x + (b.x - a.x) * t - dy * lateralOffset,
+    y: a.y + (b.y - a.y) * t + dx * lateralOffset * ISO_Y_RATIO,
+    dx,
+    dy
   };
+}
+
+// Hysteresis quantizer prevents 8-dir sprite flicker when walking near 22.5° boundary angles
+function smoothAngleToDir8(angleRad, prevDir8) {
+  const deg = ((angleRad * 180) / Math.PI + 360) % 360;
+  if (prevDir8 !== undefined && prevDir8 !== null) {
+    const prevCenter = prevDir8 * 45;
+    let diff = Math.abs(deg - prevCenter);
+    if (diff > 180) diff = 360 - diff;
+    if (diff <= 28.5) return prevDir8;
+  }
+  return Math.round(deg / 45) % 8;
 }
 
 class SectorAegisGame {
@@ -68,6 +112,7 @@ class SectorAegisGame {
     this.resetState();
     this.initCamera();
     this.bindEvents();
+    this.syncAudioUi();
     this.start();
   }
 
@@ -103,13 +148,14 @@ class SectorAegisGame {
   updateCameraBounds(center = false) {
     const sw = Math.max(1, this.stageWrap ? this.stageWrap.clientWidth : window.innerWidth);
     const sh = Math.max(1, this.stageWrap ? this.stageWrap.clientHeight : window.innerHeight);
-    // Full-bleed COVER scale: guarantees zero black letterbox bars on ANY aspect ratio!
     const coverScale = Math.max(sw / VIRTUAL_W, sh / VIRTUAL_H);
     this.cam.minScale = coverScale;
     this.cam.maxScale = coverScale * 1.9;
     if (center || this.cam.scale < coverScale) {
       this.cam.scale = coverScale;
-      this.cam.tx = (sw - VIRTUAL_W * this.cam.scale) * 0.5;
+      // Slightly bias initial horizontal camera center toward active build pads (#0, #4, #5) in portrait!
+      const focusX = sw < sh ? VIRTUAL_W * 0.48 : VIRTUAL_W * 0.5;
+      this.cam.tx = sw * 0.5 - focusX * this.cam.scale;
       this.cam.ty = (sh - VIRTUAL_H * this.cam.scale) * 0.5;
     }
     this.clampCamera();
@@ -140,10 +186,12 @@ class SectorAegisGame {
 
   resetState() {
     this.state = {
-      credits: 210,
+      credits: START_CREDITS,
       coreHp: 20,
       maxCoreHp: 20,
       waveIndex: 0,
+      wavesCleared: 0,
+      activeWavePendingClear: false,
       endlessMode: false,
       gameSpeed: 1,
       paused: false,
@@ -154,13 +202,18 @@ class SectorAegisGame {
       selectedPadId: null,
       hoveredPadId: null,
       previewBuildType: null,
+      previewDir8: 4,
 
       spawningActive: false,
       spawnQueue: [],
       waveElapsed: 0,
       autoWaveTimer: 0,
-      autoWaveDuration: 14.0,
+      autoWaveDuration: 16.0,
+      routeHighlightTimer: 0,
+      nextActiveLanes: [0],
+
       coreHitTimer: 0,
+      coreShieldRipples: [],
       portalPulse: 0,
       portalRipples: [],
       portalEmbers: [],
@@ -192,6 +245,8 @@ class SectorAegisGame {
       vulcanFlashes: [],
       teslaBolts: [],
       gaussBeams: [],
+      repairBeams: [],
+      armorIcons: [],
       hitSparks: [],
       rankUpRings: [],
       muzzlePlumes: [],
@@ -201,7 +256,6 @@ class SectorAegisGame {
       scorchDecals: [],
       floatingTexts: [],
 
-      // Atmospheric volumetric particles (dust motes, floor-grate steam, cooling barrel smoke!)
       dustMotes: Array.from({ length: 54 }, () => ({
         x: Math.random() * VIRTUAL_W,
         y: Math.random() * VIRTUAL_H,
@@ -221,8 +275,10 @@ class SectorAegisGame {
     this.nextEntityId = 1;
     this.hideModal();
     this.closeContextPanel();
+    this.updateNextActiveLanes();
     this.syncHud();
     this.renderNextWavePreview();
+    this.syncBossHud();
   }
 
   loadVeterancyPref() {
@@ -241,7 +297,7 @@ class SectorAegisGame {
     this.lastFrameMs = performance.now();
     requestAnimationFrame((now) => this.frame(now));
     await this.renderer.loadAssets();
-    this.showBanner("ПЛАЗМЕННЫЙ ПОЛИГОН: ВЫБЕРИТЕ ПЛОЩАДКУ ДЛЯ БАШНИ");
+    this.showBanner("НАЖМИТЕ НА СВЕТЯЩУЮСЯ ПЛОЩАДКУ, ЧТОБЫ УСТАНОВИТЬ ТУРЕЛЬ");
   }
 
   canvasPoint(clientX, clientY) {
@@ -252,7 +308,7 @@ class SectorAegisGame {
     };
   }
 
-  findPadAt(x, y, maxRadius = 86) {
+  findPadAt(x, y, maxRadius = 92) {
     let best = null;
     let bestD = maxRadius;
     for (const pad of BUILD_PADS) {
@@ -265,13 +321,46 @@ class SectorAegisGame {
     return best;
   }
 
+  computePadRoadAimDir8(pad) {
+    let bestRoad = ROAD_PATH.nodes[0];
+    let minD = Infinity;
+    for (const nd of ROAD_PATH.nodes) {
+      const d = Math.hypot(nd.x - pad.x, nd.y - pad.y);
+      if (d < minD) {
+        minD = d;
+        bestRoad = nd;
+      }
+    }
+    return angleToDir8(bestRoad.x - pad.x, bestRoad.y - pad.y);
+  }
+
+  syncAudioUi() {
+    const muted = sfx.isMuted();
+    const volPct = Math.round(sfx.getVolume() * 100);
+    const btn = document.getElementById("btnMute");
+    const lbl = document.getElementById("btnAudioLabel");
+    const slider = document.getElementById("volumeSlider");
+    const valTxt = document.getElementById("volumeValText");
+    const mutePill = document.getElementById("btnAudioMuteToggle");
+
+    if (btn) {
+      btn.classList.toggle("on", !muted);
+      btn.setAttribute("aria-pressed", String(!muted));
+    }
+    if (lbl) lbl.textContent = muted ? "MUTE" : `VOL ${volPct}`;
+    if (slider) slider.value = String(muted ? 0 : volPct);
+    if (valTxt) valTxt.textContent = muted ? "0%" : `${volPct}%`;
+    if (mutePill) {
+      mutePill.textContent = muted ? "ВЫКЛ" : "ВКЛ";
+      mutePill.classList.toggle("muted", muted);
+    }
+  }
+
   bindEvents() {
-    // Unlock Web Audio on first user gesture (Desktop + iOS Safari / Android Chrome)
     const unlockAudio = () => sfx.ensure();
     window.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
     window.addEventListener("keydown", unlockAudio, { once: true, passive: true });
 
-    // Unified Mouse + Touch Pan/Swipe, Pinch-Zoom, Wheel-Zoom & Pad Tap Controls
     const pointers = new Map();
     let dragStart = null;
     let didDrag = false;
@@ -282,6 +371,7 @@ class SectorAegisGame {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (e.pointerType === "touch") e.preventDefault();
       sfx.ensure();
+      this.closeAudioPopover();
       this.canvas.setPointerCapture?.(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
@@ -323,7 +413,7 @@ class SectorAegisGame {
 
       if (e.pointerType !== "mouse") return;
       const pt = this.canvasPoint(e.clientX, e.clientY);
-      const pad = this.findPadAt(pt.x, pt.y, 86);
+      const pad = this.findPadAt(pt.x, pt.y, 92);
       this.state.hoveredPadId = pad ? pad.id : null;
       this.canvas.style.cursor = pad ? "pointer" : "grab";
     });
@@ -336,7 +426,7 @@ class SectorAegisGame {
       }
       if (wasTracked && !cancelled && !didDrag && !this.state.gameOver && pointers.size === 0) {
         const pt = this.canvasPoint(e.clientX, e.clientY);
-        const hitRadius = e.pointerType === "touch" ? 124 : 86;
+        const hitRadius = e.pointerType === "touch" ? 132 : 92;
         const pad = this.findPadAt(pt.x, pt.y, hitRadius);
         if (pad) {
           this.state.hoveredPadId = pad.id;
@@ -373,18 +463,14 @@ class SectorAegisGame {
       { passive: false }
     );
 
-    document.getElementById("btnStartWave").addEventListener("click", () => {
+    const handleStartWaveClick = () => {
       sfx.ensure();
+      this.closeAudioPopover();
       this.triggerNextWave();
-    });
-
-    const btnExtra = document.getElementById("btnExtraTire");
-    if (btnExtra) {
-      btnExtra.addEventListener("click", () => {
-        sfx.ensure();
-        this.triggerTireWalkerExtraWave();
-      });
-    }
+    };
+    document.getElementById("btnStartWave").addEventListener("click", handleStartWaveClick);
+    const btnBigWave = document.getElementById("btnBigStartWave");
+    if (btnBigWave) btnBigWave.addEventListener("click", handleStartWaveClick);
 
     document.getElementById("btnSpeed").addEventListener("click", () => {
       sfx.playUiClick();
@@ -397,17 +483,56 @@ class SectorAegisGame {
       this.setPaused(!this.state.paused);
     });
 
-    document.getElementById("btnMute").addEventListener("click", () => {
-      const muted = sfx.toggleMute();
-      const btn = document.getElementById("btnMute");
-      btn.classList.toggle("on", !muted);
-      btn.setAttribute("aria-pressed", String(!muted));
-      const icon = document.getElementById("btnMuteIcon");
-      if (icon) icon.textContent = muted ? "🔇" : "🔊";
-      if (!muted) sfx.playUiClick();
+    // Audio Popover & Volume Slider
+    const audioPop = document.getElementById("audioPopover");
+    const btnMute = document.getElementById("btnMute");
+    const btnAudioMuteToggle = document.getElementById("btnAudioMuteToggle");
+    const volSlider = document.getElementById("volumeSlider");
+
+    btnMute.addEventListener("click", (e) => {
+      e.stopPropagation();
+      sfx.ensure();
+      if (audioPop) {
+        audioPop.classList.toggle("visible");
+        sfx.playUiClick();
+      } else {
+        sfx.toggleMute();
+        this.syncAudioUi();
+      }
     });
 
-    // Subtle CRT phosphor / scanline toggle (saved in localStorage, ON by default)
+    if (btnAudioMuteToggle) {
+      btnAudioMuteToggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const muted = sfx.toggleMute();
+        this.syncAudioUi();
+        if (!muted) sfx.playUiClick();
+      });
+    }
+
+    if (volSlider) {
+      volSlider.addEventListener("input", (e) => {
+        e.stopPropagation();
+        const val = Number(volSlider.value) / 100;
+        sfx.setVolume(val);
+        this.syncAudioUi();
+      });
+      volSlider.addEventListener("change", () => {
+        if (!sfx.isMuted()) sfx.playUiSelect();
+      });
+    }
+
+    if (audioPop) {
+      audioPop.addEventListener("pointerdown", (e) => e.stopPropagation());
+      audioPop.addEventListener("click", (e) => e.stopPropagation());
+    }
+    window.addEventListener("pointerdown", (e) => {
+      if (audioPop && audioPop.classList.contains("visible") && !e.target.closest(".key-col-audio")) {
+        this.closeAudioPopover();
+      }
+    });
+
+    // Subtle CRT phosphor / scanline toggle
     const btnCrt = document.getElementById("btnCrt");
     const stageWrap = document.getElementById("stage-wrap");
     if (btnCrt && stageWrap) {
@@ -432,7 +557,7 @@ class SectorAegisGame {
       });
     }
 
-    // Optional Red Alert 2 Veterancy (Ranks/Chevrons) toggle — OFF by default!
+    // Optional Red Alert 2 Veterancy toggle
     const btnRank = document.getElementById("btnRank");
     if (btnRank) {
       const applyRankBtn = () => {
@@ -467,6 +592,7 @@ class SectorAegisGame {
       this.state.endlessMode = true;
       this.state.victoryShown = true;
       this.hideModal();
+      this.updateNextActiveLanes();
       this.syncHud();
       this.renderNextWavePreview();
     });
@@ -477,22 +603,19 @@ class SectorAegisGame {
         e.preventDefault();
         this.triggerNextWave();
       } else if (e.key === "Escape") {
+        this.closeAudioPopover();
         this.closeContextPanel();
       } else if (e.key === "1") {
-        if (this.state.selectedPadId !== null && !this.getTowerOnPad(this.state.selectedPadId)) {
-          this.buildTower(this.state.selectedPadId, "plasma");
-        }
+        this.handleHotkeyBuild("plasma");
       } else if (e.key === "2") {
-        if (this.state.selectedPadId !== null && !this.getTowerOnPad(this.state.selectedPadId)) {
-          this.buildTower(this.state.selectedPadId, "vulcan");
-        }
+        this.handleHotkeyBuild("vulcan");
       } else if (e.key === "3") {
-        if (this.state.selectedPadId !== null && !this.getTowerOnPad(this.state.selectedPadId)) {
-          this.buildTower(this.state.selectedPadId, "tesla");
-        }
+        this.handleHotkeyBuild("tesla");
       } else if (e.key === "4") {
-        if (this.state.selectedPadId !== null && !this.getTowerOnPad(this.state.selectedPadId)) {
-          this.buildTower(this.state.selectedPadId, "gauss");
+        this.handleHotkeyBuild("gauss");
+      } else if (e.key === "Enter") {
+        if (this.state.selectedPadId !== null && !this.getTowerOnPad(this.state.selectedPadId) && this.state.previewBuildType) {
+          this.buildTower(this.state.selectedPadId, this.state.previewBuildType);
         }
       } else if (e.key === "u" || e.key === "U" || e.key === "г" || e.key === "Г") {
         if (this.state.selectedPadId !== null) this.upgradeSelectedTower();
@@ -504,8 +627,24 @@ class SectorAegisGame {
     });
   }
 
+  closeAudioPopover() {
+    const audioPop = document.getElementById("audioPopover");
+    if (audioPop) audioPop.classList.remove("visible");
+  }
+
+  handleHotkeyBuild(type) {
+    if (this.state.selectedPadId === null || this.getTowerOnPad(this.state.selectedPadId)) return;
+    if (this.state.previewBuildType !== type) {
+      sfx.playUiSelect();
+      this.state.previewBuildType = type;
+      this.renderContextPanel();
+    } else {
+      this.buildTower(this.state.selectedPadId, type);
+    }
+  }
+
   // --------------------------------------------------------------------------
-  // Plasma Tower Build / Upgrade / Test-Fire
+  // 2-Step Phantom Preview Build / 4-Level Upgrade / Sell
   // --------------------------------------------------------------------------
   getTowerOnPad(padId) {
     return this.state.towers.find((t) => t.padId === padId) || null;
@@ -518,7 +657,16 @@ class SectorAegisGame {
 
   selectPad(padId) {
     this.state.selectedPadId = padId;
-    this.state.previewBuildType = null;
+    const existing = this.getTowerOnPad(padId);
+    if (!existing) {
+      const pad = BUILD_PADS.find((p) => p.id === padId);
+      this.state.previewDir8 = pad ? this.computePadRoadAimDir8(pad) : 4;
+      // Default phantom to first affordable turret (or plasma) so player immediately sees phantom + real range!
+      const affordable = TOWER_ORDER.find((id) => this.state.credits >= TOWER_DEFS[id].levels[0].cost);
+      this.state.previewBuildType = affordable || "plasma";
+    } else {
+      this.state.previewBuildType = null;
+    }
     this.setPaused(true);
     this.renderContextPanel();
   }
@@ -540,16 +688,7 @@ class SectorAegisGame {
     if (!pad) return;
 
     this.state.credits -= cost;
-    // Aim toward nearest road point initially so turret faces the road naturally!
-    let bestRoad = ROAD_PATH.nodes[0];
-    let minD = Infinity;
-    for (const nd of ROAD_PATH.nodes) {
-      const d = Math.hypot(nd.x - pad.x, nd.y - pad.y);
-      if (d < minD) {
-        minD = d;
-        bestRoad = nd;
-      }
-    }
+    const aimDir8 = this.computePadRoadAimDir8(pad);
 
     this.state.towers.push({
       id: this.nextEntityId++,
@@ -562,7 +701,7 @@ class SectorAegisGame {
       level: 1,
       invested: cost,
       cooldown: 0.15,
-      dir8: angleToDir8(bestRoad.x - pad.x, bestRoad.y - pad.y),
+      dir8: aimDir8,
       charging: false,
       chargeElapsed: 0,
       pendingTarget: null,
@@ -576,7 +715,7 @@ class SectorAegisGame {
       barrelToggle: 0,
       spinPhase: 0,
       spinVel: 0,
-      priority: "first",
+      priority: def.id === "gauss" ? "strong" : "first",
       kills: 0
     });
 
@@ -597,27 +736,45 @@ class SectorAegisGame {
     const nextStats = def.levels[tower.level];
     if (this.state.credits < nextStats.cost) return;
 
+    const prevTier = getTowerVisualTier(tower);
     this.state.credits -= nextStats.cost;
     tower.level += 1;
     tower.invested += nextStats.cost;
     tower.fireGlow = 1.0;
 
+    const newTier = getTowerVisualTier(tower);
+    if (newTier > prevTier) {
+      // MK-II Twin-Barrel evolution animation & celebration ring!
+      tower.deployProgress = 0.25;
+      this.state.rankUpRings.push({
+        x: tower.x,
+        y: tower.y + 4,
+        color: def.color,
+        elite: true,
+        progress: 0
+      });
+    }
+
     sfx.playUpgrade();
     this.haptic("medium");
-    this.addFloatingText(tower.x, tower.y - 65, `${def.name.toUpperCase()} УР. ${tower.level}!`, def.color);
+    const label =
+      newTier > prevTier
+        ? `${def.name.toUpperCase()} MK-II!`
+        : newTier >= 2
+          ? `${def.name.toUpperCase()} MK-II УР. ${tower.level}!`
+          : `${def.name.toUpperCase()} УР. ${tower.level}!`;
+    this.addFloatingText(tower.x, tower.y - 65, label, def.color);
     this.syncHud();
     this.renderContextPanel();
   }
 
-  // Allow instant manual test-shot along current barrel direction even before starting a wave!
   testFireSelectedTower() {
     if (this.state.selectedPadId === null) return;
     const tower = this.getTowerOnPad(this.state.selectedPadId);
     if (!tower) return;
     const vec = DIR8_VECS[tower.dir8];
     if (tower.type === "vulcan") {
-      const def = TOWER_DEFS.vulcan;
-      const stats = def.levels[tower.level - 1];
+      const stats = TOWER_DEFS.vulcan.levels[tower.level - 1];
       tower.spinVel = stats.fireRate * 6;
       this.fireVulcanBurst(tower, stats, {
         x: tower.x + vec.x * 260,
@@ -676,6 +833,7 @@ class SectorAegisGame {
 
     if (this.state.selectedPadId === null) {
       panel.classList.remove("visible", "build-mode");
+      this.syncHud();
       return;
     }
 
@@ -684,70 +842,72 @@ class SectorAegisGame {
 
     if (!tower) {
       panel.classList.add("build-mode");
-      title.textContent = `ПЛОЩАДКА #${this.state.selectedPadId + 1} — ВЫБОР ТУРЕЛИ`;
+      title.textContent = `ПЛОЩАДКА #${this.state.selectedPadId + 1} — ВЫБЕРИТЕ ТУРЕЛЬ`;
       title.style.color = "#d6e4f7";
 
-      const isCoarse = window.matchMedia?.("(pointer: coarse)")?.matches;
+      const selectedType = this.state.previewBuildType || "plasma";
       const slotsHtml = TOWER_ORDER.map((tId) => {
         const d = TOWER_DEFS[tId];
-        const dmgMeta = DAMAGE_TYPES[d.damageType];
         const cost = d.levels[0].cost;
         const canAfford = d.ready && this.state.credits >= cost;
-        const isArmed = this.state.previewBuildType === tId;
-        const iconHtml = `<img class="slot-thumb" src="assets/towers/icon_${tId}.webp?v=0.1.3" alt="${d.name}" />`;
+        const isArmed = selectedType === tId;
+        const iconHtml = `<img class="slot-thumb" src="assets/towers/icon_${tId}.webp?v=0.2.0" alt="${d.name}" />`;
 
         return `
-          <button class="build-slot ${!d.ready ? "soon" : canAfford ? "" : "locked"} ${isArmed ? "armed" : ""}" data-tower="${tId}" ${!d.ready ? "disabled" : ""}>
+          <button class="build-slot ${!canAfford ? "unaffordable" : ""} ${isArmed ? "armed" : ""}" style="--slot-color:${d.color}" data-tower="${tId}" type="button">
             <span class="slot-key">[${d.hotkey}]</span>
             ${iconHtml}
-            <span class="slot-name" style="color:${d.ready ? d.color : "#7e8fa6"}">${d.name}</span>
-            <span class="slot-eff">▲ ${dmgMeta.strongVs}</span>
-            <span class="slot-cost">${d.ready ? `${cost} ⚡` : "СКОРО"}</span>
+            <span class="slot-name" style="color:${d.color}">${d.name}</span>
+            <span class="slot-role">${d.roleTag}</span>
+            <span class="slot-cost">${cost} ⚡</span>
           </button>
         `;
       }).join("");
 
-      const activeDef = this.state.previewBuildType ? TOWER_DEFS[this.state.previewBuildType] : null;
-      const hintText = activeDef
-        ? `${activeDef.fullName}: ${activeDef.shortRole}${isCoarse ? " (нажмите ещё раз для установки)" : ""}`
-        : isCoarse
-          ? "Нажмите на слот для предпросмотра радиуса, повторно — для установки."
-          : "Наведите на слот для радиуса, клик или [1–4] — установить.";
+      const activeDef = TOWER_DEFS[selectedType] || TOWER_DEFS.plasma;
+      const lv0 = activeDef.levels[0];
+      const canBuy = this.state.credits >= lv0.cost;
 
       body.innerHTML = `
         <div class="build-strip">${slotsHtml}</div>
-        <div class="build-hint" id="buildHint">${hintText}</div>
+        <div class="build-confirm-box">
+          <div class="build-info-col">
+            <span class="build-info-title" style="color:${activeDef.color}">${activeDef.fullName}</span>
+            <span class="build-info-desc">${activeDef.shortRole}</span>
+          </div>
+          <button class="btn-confirm-build" id="btnConfirmBuild" type="button" ${!canBuy ? "disabled" : ""}>
+            ${canBuy ? `УСТАНОВИТЬ • ${lv0.cost} ⚡` : `НУЖНО ${lv0.cost} ⚡`}
+          </button>
+        </div>
       `;
 
       body.querySelectorAll(".build-slot").forEach((btn) => {
         const tId = btn.dataset.tower;
         const d = TOWER_DEFS[tId];
-        if (!d || !d.ready) return;
+        if (!d) return;
 
-        btn.addEventListener("mouseenter", () => {
-          if (isCoarse) return;
-          this.state.previewBuildType = tId;
-          const h = document.getElementById("buildHint");
-          if (h) h.textContent = `${d.fullName}: ${d.shortRole}`;
-        });
-        btn.addEventListener("mouseleave", () => {
-          if (isCoarse) return;
-          this.state.previewBuildType = null;
-        });
         btn.addEventListener("click", () => {
-          if (this.state.credits < d.levels[0].cost) {
-            sfx.playUiClick();
-            return;
-          }
-          if (isCoarse && this.state.previewBuildType !== tId) {
+          if (this.state.previewBuildType !== tId) {
             sfx.playUiSelect();
+            this.haptic("light");
             this.state.previewBuildType = tId;
             this.renderContextPanel();
             return;
           }
-          this.buildTower(this.state.selectedPadId, tId);
+          if (this.state.credits >= d.levels[0].cost) {
+            this.buildTower(this.state.selectedPadId, tId);
+          } else {
+            sfx.playUiClick();
+          }
         });
       });
+
+      const confirmBtn = document.getElementById("btnConfirmBuild");
+      if (confirmBtn) {
+        confirmBtn.addEventListener("click", () => {
+          this.buildTower(this.state.selectedPadId, selectedType);
+        });
+      }
     } else {
       panel.classList.remove("build-mode");
       const def = TOWER_DEFS[tower.type] || TOWER_DEFS.plasma;
@@ -759,39 +919,55 @@ class SectorAegisGame {
       const nextRank = this.state.veterancyEnabled ? (VETERANCY_RANKS[rankInfo.rank + 1] || null) : null;
 
       const rankBadge = rankInfo.rank > 0 ? ` • ${rankInfo.short} ${rankInfo.name.toUpperCase()}` : "";
-      title.textContent = `${def.fullName.toUpperCase()} — УР. ${tower.level}${rankBadge}`;
+      const pipsHtml = def.levels
+        .map((lv, idx) => `<i class="level-pip ${lv.visualTier >= 2 ? "mk2" : ""} ${idx < tower.level ? "filled" : ""}"></i>`)
+        .join("");
+      const tierLabel = cur.visualTier >= 2 ? `MK-II (УР. ${tower.level})` : `УР. ${tower.level}`;
+      title.innerHTML = `${def.fullName.toUpperCase()} — ${tierLabel}${rankBadge} <span class="level-pips">${pipsHtml}</span>`;
       title.style.color = def.color;
 
       const effDmg = Math.round(cur.damage * rankInfo.dmgMult);
       const effRate = cur.fireRate * rankInfo.rateMult;
+      const effRange = Math.round(cur.range * rankInfo.rangeMult);
       const curDmgText = cur.barrels > 1 ? `${effDmg}×${cur.barrels}` : `${effDmg}`;
-      const nxtDmgText = nxt ? ` → ${Math.round(nxt.damage * rankInfo.dmgMult)}×${nxt.barrels}` : "";
+      const nxtDmgVal = nxt ? Math.round(nxt.damage * rankInfo.dmgMult) : 0;
+      const nxtDmgText = nxt ? ` → ${nxt.barrels > 1 ? `${nxtDmgVal}×${nxt.barrels}` : nxtDmgVal}` : "";
+      const nxtRangeText = nxt ? ` → ${Math.round(nxt.range * rankInfo.rangeMult)}` : "";
+      const rateText = effRate < 0.65 ? `раз в ${(1 / effRate).toFixed(1)}с` : `${effRate.toFixed(1)}/с`;
+
       const killsLabel = !this.state.veterancyEnabled
         ? `${tower.kills || 0}`
         : nextRank
           ? `${tower.kills || 0} / ${nextRank.kills}`
           : `${tower.kills || 0} (МАКС)`;
 
+      const isMk2Upgrade = Boolean(nxt && nxt.visualTier > cur.visualTier);
+      const upgradeLabel = !nxt
+        ? `МАКС. MK-II (УР. ${tower.level})`
+        : isMk2Upgrade
+          ? `[U] ${nxt.tag} (${nxt.cost} ⚡)`
+          : `[U] Ур. ${tower.level + 1}: ${nxt.tag} (${nxt.cost} ⚡)`;
+
       body.innerHTML = `
         <div class="tower-stats-grid">
-          <div class="mini-stat"><span class="k">${dmgMeta.short} Урон</span><span class="v">${curDmgText}${nxtDmgText}</span></div>
-          <div class="mini-stat"><span class="k">Темп / Сильн.</span><span class="v">${effRate.toFixed(1)}/с • ▲${dmgMeta.strongVs}</span></div>
+          <div class="mini-stat"><span class="k">Урон</span><span class="v">${curDmgText}${nxtDmgText}</span></div>
+          <div class="mini-stat"><span class="k">Темп / Рад.</span><span class="v">${rateText} • ${effRange}${nxtRangeText}</span></div>
           <div class="mini-stat"><span class="k">${this.state.veterancyEnabled ? "Фраги / Звание" : "Уничтожено"}</span><span class="v" style="color:${rankInfo.color};">${killsLabel}${rankInfo.rank > 0 ? ` (+${Math.round((rankInfo.dmgMult - 1) * 100)}%)` : ""}</span></div>
         </div>
         <div class="priority-bar">
           <span style="color:#8ba0bd;font-weight:600;">Приоритет:</span>
           <div class="prio-btns">
-            <button class="prio-btn ${tower.priority === "first" ? "active" : ""}" data-prio="first">Первый</button>
-            <button class="prio-btn ${tower.priority === "strong" ? "active" : ""}" data-prio="strong">Сильный</button>
-            <button class="prio-btn ${tower.priority === "close" ? "active" : ""}" data-prio="close">Ближний</button>
+            <button class="prio-btn ${tower.priority === "first" ? "active" : ""}" data-prio="first" type="button">Первый</button>
+            <button class="prio-btn ${tower.priority === "strong" ? "active" : ""}" data-prio="strong" type="button">Сильный</button>
+            <button class="prio-btn ${tower.priority === "close" ? "active" : ""}" data-prio="close" type="button">Ближний</button>
           </div>
-          <button class="prio-btn" id="btnSpinTest" title="Повернуть и сделать пробный залп [F]" style="color:${def.color};">↻ [F]</button>
+          <button class="prio-btn" id="btnSpinTest" type="button" title="Повернуть и сделать пробный залп [F]" style="color:${def.color};">↻ [F]</button>
         </div>
         <div class="upgrade-actions">
-          <button class="btn-upgrade" id="btnDoUpgrade" ${!nxt || this.state.credits < nxt.cost ? "disabled" : ""}>
-            ${nxt ? `[U] Ур. 2: ${nxt.barrels} ствола (${nxt.cost} ⚡)` : `МАКС. УР. 2 (${cur.barrels} СТВОЛА)`}
+          <button class="btn-upgrade ${isMk2Upgrade ? "mk2-spike" : ""}" id="btnDoUpgrade" type="button" ${!nxt || this.state.credits < nxt.cost ? "disabled" : ""}>
+            ${upgradeLabel}
           </button>
-          <button class="btn-sell" id="btnDoSell">[S] Снять (+${refund} ⚡)</button>
+          <button class="btn-sell" id="btnDoSell" type="button">[S] Снять (+${refund} ⚡)</button>
         </div>
       `;
 
@@ -802,7 +978,7 @@ class SectorAegisGame {
         this.setPaused(false);
         this.testFireSelectedTower();
       });
-      body.querySelectorAll(".prio-btn").forEach((btn) => {
+      body.querySelectorAll(".prio-btn[data-prio]").forEach((btn) => {
         btn.addEventListener("click", () => {
           sfx.playUiClick();
           tower.priority = btn.dataset.prio;
@@ -812,39 +988,68 @@ class SectorAegisGame {
       document.getElementById("btnDoUpgrade").addEventListener("click", () => this.upgradeSelectedTower());
       document.getElementById("btnDoSell").addEventListener("click", () => this.sellSelectedTower());
     }
+    this.syncHud();
   }
 
   // --------------------------------------------------------------------------
-  // Waves & Simulation
+  // Waves, Honest Wave Tracking & Lane Routing
   // --------------------------------------------------------------------------
   getWaveConfig(waveNumber) {
     if (waveNumber <= WAVES.length) return WAVES[waveNumber - 1];
     const extra = waveNumber - WAVES.length;
-    const hpMult = 2.55 * Math.pow(1.18, extra);
+    const hpMult = 2.85 * Math.pow(1.17, extra);
+    const isBoss = waveNumber % 5 === 0;
+    const groups = [
+      { type: "swarm_bug", count: 28 + extra * 3, interval: 0.17, delay: 0, hpMult, lane: "mix" },
+      { type: "sky_drone", count: 14 + extra * 2, interval: 0.34, delay: 1.2, hpMult, lane: "mix" },
+      { type: "shield_mech", count: 8 + extra, interval: 0.80, delay: 2.0, hpMult, lane: "mix" },
+      { type: "repair_bot", count: 4 + Math.floor(extra * 0.6), interval: 1.30, delay: 2.8, hpMult, lane: "mix" },
+      { type: "siege_behemoth", count: 4 + extra, interval: 1.80, delay: 3.4, hpMult, lane: 0 },
+      { type: "tire_walker", count: 3 + Math.floor(extra * 0.8), interval: 1.85, delay: 4.8, hpMult: hpMult * 0.94, lane: "mix" }
+    ];
+    if (isBoss) {
+      groups.push({ type: "boss_colossus", count: 1 + Math.floor(extra / 5), interval: 4.5, delay: 3.0, hpMult, lane: 0 });
+    }
     return {
-      title: `Бесконечная Волна ${waveNumber}`,
-      groups: [
-        { type: "scout_drone", count: 24 + extra * 3, interval: 0.24, delay: 0, hpMult },
-        { type: "assault_mech", count: 15 + extra * 2, interval: 0.58, delay: 1.6, hpMult },
-        { type: "siege_behemoth", count: 4 + extra, interval: 2.0, delay: 3.2, hpMult },
-        { type: "tire_walker", count: 2 + Math.floor(extra * 0.8), interval: 2.1, delay: 4.8, hpMult: hpMult * 0.92 }
-      ]
+      title: `Бесконечная Волна ${waveNumber}${isBoss ? " — БОСС!" : ""}`,
+      lanes: [0, 1],
+      isCactus: isBoss,
+      isBoss,
+      groups
     };
   }
 
+  updateNextActiveLanes() {
+    const nextNum = this.state.waveIndex + 1;
+    if (!this.state.endlessMode && nextNum > WAVES.length) {
+      this.state.nextActiveLanes = [];
+      return;
+    }
+    const cfg = this.getWaveConfig(nextNum);
+    this.state.nextActiveLanes = cfg.lanes || [0];
+  }
+
+  // Prevents wave-spam abuse while dying or fighting a boss!
   canCallNextWave() {
-    if (this.state.gameOver) return false;
+    if (this.state.gameOver || this.state.coreMeltdown.active) return false;
     if (!this.state.endlessMode && this.state.waveIndex >= WAVES.length) return false;
-    return !this.state.spawningActive;
+    if (this.state.spawningActive) return false;
+    // Between waves (0 enemies alive): always ready!
+    if (this.state.enemies.length === 0) return true;
+    // Early-call during mop-up: allowed ONLY if <= 3 non-boss enemies remain and Core is not in critical state
+    if (this.state.coreHp <= 3) return false;
+    if (this.state.enemies.length > 3) return false;
+    if (this.state.enemies.some((e) => e.isBoss)) return false;
+    return true;
   }
 
   triggerNextWave(isAuto = false) {
     if (!this.canCallNextWave()) return;
     if (!isAuto && this.state.waveIndex > 0) {
       const bonus = this.state.autoWaveTimer > 0
-        ? Math.max(8, Math.round(this.state.autoWaveTimer * 2))
+        ? Math.max(6, Math.round(this.state.autoWaveTimer * 1.5))
         : this.state.enemies.length > 0
-          ? 20
+          ? 16
           : 0;
       if (bonus > 0) {
         this.state.credits += bonus;
@@ -854,32 +1059,47 @@ class SectorAegisGame {
     this.state.autoWaveTimer = 0;
 
     this.state.waveIndex += 1;
+    this.state.activeWavePendingClear = true;
     const cfg = this.getWaveConfig(this.state.waveIndex);
+
     for (const grp of cfg.groups) {
       for (let i = 0; i < grp.count; i++) {
+        let pathIdx = 0;
+        if (grp.lane === 1) pathIdx = 1;
+        else if (grp.lane === "mix") pathIdx = i % 3 === 1 ? 1 : 0;
         this.state.spawnQueue.push({
           spawnTime: this.state.waveElapsed + (grp.delay || 0) + i * grp.interval,
           type: grp.type,
-          hpMult: grp.hpMult || 1.0
+          hpMult: grp.hpMult || 1.0,
+          pathIdx
         });
       }
     }
     this.state.spawnQueue.sort((a, b) => a.spawnTime - b.spawnTime);
     this.state.spawningActive = true;
+    this.state.routeHighlightTimer = cfg.flankUnlock ? 5.5 : 2.8;
+    this.closeContextPanel();
     this.setPaused(false);
     sfx.playWaveStart();
-    this.showBanner(cfg.title.toUpperCase());
+
+    if (cfg.flankUnlock) {
+      this.showBanner("⚠ ВОЛНА 4: ОТКРЫТ ПРАВЫЙ ОБХОДНОЙ МАРШРУТ!");
+    } else {
+      this.showBanner(cfg.title.toUpperCase());
+    }
+    this.updateNextActiveLanes();
     this.syncHud();
     this.renderNextWavePreview();
   }
 
   triggerTireWalkerExtraWave() {
-    if (this.state.gameOver) return;
+    if (this.state.gameOver || this.state.coreMeltdown.active) return;
     for (let i = 0; i < 6; i++) {
       this.state.spawnQueue.push({
         spawnTime: this.state.waveElapsed + i * 1.25,
         type: "tire_walker",
-        hpMult: 1.0
+        hpMult: 1.0,
+        pathIdx: i % 2
       });
     }
     this.state.spawnQueue.sort((a, b) => a.spawnTime - b.spawnTime);
@@ -889,50 +1109,71 @@ class SectorAegisGame {
     this.syncHud();
   }
 
-  spawnEnemy(type, hpMult = 1.0) {
+  spawnEnemy(type, hpMult = 1.0, pathIdx = 0) {
     const def = ENEMY_DEFS[type];
-    const lateral = type === "siege_behemoth" ? 0 : (Math.random() - 0.5) * 16;
-    // Use BOTH map lanes: ~65% take main S-curve (Route A), ~35% flank down the right bypass (Route B)!
-    this.spawnCounter = (this.spawnCounter || 0) + 1;
-    const pathIdx = this.spawnCounter % 3 === 0 ? 1 : 0;
-    const pathObj = ROAD_PATHS[pathIdx] || ROAD_PATH;
+    if (!def) return;
+    const lateral = def.isBoss || type === "siege_behemoth" ? 0 : (Math.random() - 0.5) * (type === "swarm_bug" ? 24 : 16);
+    const safePathIdx = ROAD_PATHS[pathIdx] ? pathIdx : 0;
+    const pathObj = ROAD_PATHS[safePathIdx];
     const start = sampleRoad(0, lateral, pathObj);
     const maxHp = Math.round(def.hp * hpMult);
+    const maxShield = def.shield ? Math.round(def.shield * hpMult) : 0;
+    const initAngle = Math.atan2(start.dx, -start.dy);
 
     this.state.enemies.push({
       id: this.nextEntityId++,
       type,
-      pathIdx,
+      spriteKey: def.spriteKey || type,
+      vfxKind: def.vfxKind || null,
+      isBoss: Boolean(def.isBoss),
+      flying: Boolean(def.flying),
+      flyHeight: def.flyHeight || 0,
+      slowResist: def.slowResist || 0,
+      pathIdx: safePathIdx,
       x: start.x,
       y: start.y,
       dist: 0,
       lateral,
       hp: maxHp,
       maxHp,
+      shield: maxShield,
+      maxShield,
+      shieldRegenDelay: def.shieldRegenDelay || 3.5,
+      shieldRegenRate: (def.shieldRegenRate || 40) * hpMult,
+      shieldRegenTimer: 0,
+      shieldFlash: 0,
+      healRadius: def.healRadius || 0,
+      healPerSec: (def.healPerSec || 0) * Math.sqrt(hpMult),
+      healTimer: 0.25 + Math.random() * 0.25,
+      healFlash: 0,
       baseSpeed: def.speed,
-      armor: def.armor,
+      armor: def.armor || 0,
       armorType: def.armorType || "medium",
       reward: def.reward,
       coreDmg: def.coreDmg,
       scale: def.scale,
       radius: def.radius,
+      facingAngle: initAngle,
       dir8: angleToDir8(start.dx, start.dy),
       walkPhase: Math.random() * 6,
       dustTimer: Math.random() * 0.25,
       slowPct: 0,
       slowTimer: 0,
-      hitFlash: 0
+      hitFlash: 0,
+      lastArmorIconMs: 0
     });
 
-    // Subtle, tasteful cinematic portal discharge on enemy exit (capped so dense waves stay smooth & non-distracting!)
-    this.state.portalPulse = Math.min(1.0, (this.state.portalPulse || 0) + (type === "siege_behemoth" ? 0.85 : 0.48));
+    if (def.isBoss) this.syncBossHud(true);
+
+    const isHeavySpawn = def.isBoss || type === "siege_behemoth";
+    this.state.portalPulse = Math.min(1.0, (this.state.portalPulse || 0) + (isHeavySpawn ? 0.9 : 0.45));
     if (this.state.portalRipples.length < 3) {
       this.state.portalRipples.push({
         progress: 0,
-        maxScale: type === "siege_behemoth" ? 1.18 : 0.92
+        maxScale: isHeavySpawn ? 1.22 : 0.92
       });
     }
-    const emberCount = type === "siege_behemoth" ? 14 : 8;
+    const emberCount = isHeavySpawn ? 14 : type === "swarm_bug" ? 4 : 8;
     for (let k = 0; k < emberCount; k++) {
       if (this.state.portalEmbers.length >= 64) break;
       const spread = (Math.random() - 0.5) * 0.85;
@@ -953,7 +1194,6 @@ class SectorAegisGame {
   update(dt) {
     if (this.state.paused || !this.renderer.loaded) return;
 
-    // Cinematic Core Meltdown & Post-Blast Smoking Ruins (runs in real time even as defeat modal appears!)
     const md = this.state.coreMeltdown;
     if (md.active) {
       md.elapsed += dt;
@@ -962,7 +1202,6 @@ class SectorAegisGame {
       if (!md.detonated) {
         const pre = Math.min(1.0, md.elapsed / 1.35);
         md.shake = 2.5 + pre * pre * 14.0;
-        // Escalating overload sparks & arcs bursting out before detonation!
         if (Math.random() < 0.45 + pre * 0.5 && this.state.coreSparks.length < 95) {
           const ang = Math.random() * Math.PI * 2;
           const spd = 85 + Math.random() * 190 * (0.6 + pre);
@@ -988,7 +1227,6 @@ class SectorAegisGame {
           this.state.explosions.push({ kind: "chassis", x: 1705, y: 780, size: 420, progress: 0 });
           this.state.explosions.push({ kind: "chassis", x: 1650, y: 825, size: 280, progress: 0 });
           this.state.explosions.push({ kind: "chassis", x: 1765, y: 815, size: 260, progress: 0 });
-          // Massive radial burst of glowing debris sparks & heavy black smoke!
           for (let k = 0; k < 65; k++) {
             const ang = Math.random() * Math.PI * 2;
             const spd = 110 + Math.random() * 340;
@@ -1036,13 +1274,483 @@ class SectorAegisGame {
     if (this.state.portalPulse > 0) {
       this.state.portalPulse = Math.max(0, this.state.portalPulse - simDt * 2.2);
     }
+    if (this.state.routeHighlightTimer > 0) {
+      this.state.routeHighlightTimer = Math.max(0, this.state.routeHighlightTimer - simDt);
+    }
 
-    // Continuous 60 FPS Houdini ambient volumetric particles (escaping streak sparks + rising lit smoke wisps + inner emitter arcs!)
+    // Ambient Portal & Core VFX
+    this.updatePortalAndCoreAmbient(simDt, dt);
+
+    if (this.state.gameOver || md.active) {
+      this.tickList(this.state.explosions, dt, (ex) => {
+        ex.progress += dt * 1.35;
+        return ex.progress < 1;
+      });
+      this.tickList(this.state.floatingTexts, dt, (ft) => {
+        ft.y -= 28 * dt;
+        ft.alpha -= dt * 0.9;
+        return ft.alpha > 0;
+      });
+      this.tickList(this.state.coreShieldRipples, dt, (sr) => {
+        sr.progress += dt * 1.8;
+        return sr.progress < 1;
+      });
+      return;
+    }
+
+    // 1. Spawn enemies
+    while (this.state.spawnQueue.length > 0 && this.state.spawnQueue[0].spawnTime <= this.state.waveElapsed) {
+      const item = this.state.spawnQueue.shift();
+      this.spawnEnemy(item.type, item.hpMult, item.pathIdx);
+    }
+    if (this.state.spawningActive && this.state.spawnQueue.length === 0) {
+      this.state.spawningActive = false;
+      this.syncHud();
+    }
+
+    // Honest Wave Clear Check: triggers inter-wave countdown ONLY once all enemies of the wave are defeated!
+    if (!this.state.spawningActive && this.state.activeWavePendingClear && this.state.enemies.length === 0) {
+      this.state.activeWavePendingClear = false;
+      this.state.wavesCleared = Math.max(this.state.wavesCleared, this.state.waveIndex);
+
+      if (!this.state.endlessMode && !this.state.victoryShown && this.state.wavesCleared >= WAVES.length) {
+        this.onVictory();
+        return;
+      }
+      if (this.canCallNextWave() && this.state.waveIndex >= 1) {
+        this.state.autoWaveTimer = this.state.autoWaveDuration;
+      }
+      this.syncHud();
+    }
+
+    // Inter-wave countdown timer (throttled DOM updates to 5 Hz so 60 FPS loop never thrashes layout!)
+    if (!this.state.spawningActive && this.state.enemies.length === 0 && this.state.autoWaveTimer > 0 && this.canCallNextWave()) {
+      const prevBucket = Math.floor(this.state.autoWaveTimer * 5);
+      this.state.autoWaveTimer -= simDt;
+      if (this.state.autoWaveTimer <= 0) {
+        this.state.autoWaveTimer = 0;
+        this.triggerNextWave(true);
+      } else if (Math.floor(this.state.autoWaveTimer * 5) !== prevBucket) {
+        this.syncWaveButtonOnly();
+      }
+    }
+
+    // 2. Move enemies + Shield Regen + Repair Bot Aura
+    for (let i = this.state.enemies.length - 1; i >= 0; i--) {
+      const e = this.state.enemies[i];
+      if (e.slowTimer > 0) {
+        e.slowTimer -= simDt;
+        if (e.slowTimer <= 0) e.slowPct = 0;
+      }
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - simDt);
+      if (e.shieldFlash > 0) e.shieldFlash = Math.max(0, e.shieldFlash - simDt);
+      if (e.healFlash > 0) e.healFlash = Math.max(0, e.healFlash - simDt);
+
+      // Energy Shield regeneration after 3.5s out of combat
+      if (e.maxShield > 0 && e.shield < e.maxShield) {
+        if (e.shieldRegenTimer > 0) {
+          e.shieldRegenTimer -= simDt;
+        } else {
+          e.shield = Math.min(e.maxShield, e.shield + e.shieldRegenRate * simDt);
+        }
+      }
+
+      // Repair Bot periodic AoE healing pulse
+      if (e.healRadius > 0 && e.healPerSec > 0) {
+        e.healTimer -= simDt;
+        if (e.healTimer <= 0) {
+          e.healTimer = 0.45;
+          const healAmt = e.healPerSec * 0.45;
+          let healedCount = 0;
+          for (const ally of this.state.enemies) {
+            if (ally.id === e.id || ally.hp >= ally.maxHp || ally.flying) continue;
+            if (isoDistance(e.x, e.y, ally.x, ally.y) <= e.healRadius) {
+              ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+              ally.healFlash = 0.30;
+              if (ally.isBoss) this.syncBossHud();
+              this.state.repairBeams.push({
+                x0: e.x,
+                y0: e.y - 34,
+                x1: ally.x,
+                y1: ally.y - 24,
+                progress: 0
+              });
+              healedCount++;
+              if (healedCount >= 3) break;
+            }
+          }
+        }
+      }
+
+      const curSpeed = e.baseSpeed * (1 - e.slowPct);
+      e.dist += curSpeed * simDt;
+      const animRate =
+        e.type === "swarm_bug"
+          ? 0.11
+          : e.type === "scout_drone" || e.type === "tire_walker"
+            ? 0.095
+            : e.type === "sky_drone"
+              ? 0.08
+              : e.spriteKey === "assault_mech"
+                ? 0.085
+                : 0.13;
+      e.walkPhase = (e.walkPhase + curSpeed * simDt * animRate) % 6;
+
+      // Ground dust & exhaust (skipped for airborne sky_drone!)
+      if (!e.flying) {
+        e.dustTimer = (e.dustTimer || 0) - simDt;
+        if (e.dustTimer <= 0 && e.dist > 22 && this.state.enemyDust.length < 55) {
+          const isTank = e.spriteKey === "siege_behemoth";
+          e.dustTimer = isTank ? 0.12 : e.spriteKey === "assault_mech" ? 0.24 : 0.32;
+          const vec = DIR8_VECS[e.dir8] || { x: 1, y: 0 };
+          this.state.enemyDust.push({
+            x: e.x - vec.x * (e.radius * 0.55) + (Math.random() - 0.5) * 12,
+            y: e.y - vec.y * (e.radius * 0.35) + (Math.random() - 0.5) * 6,
+            vx: -vec.x * 12 + (Math.random() - 0.5) * 10,
+            vy: -8 - Math.random() * 8,
+            r: e.isBoss ? 14 : isTank ? 10 : 6,
+            opacity: isTank ? 0.34 : 0.22,
+            exhaust: false,
+            progress: 0
+          });
+          if (isTank) {
+            this.state.enemyDust.push({
+              x: e.x - vec.x * (e.isBoss ? 36 : 26) + (Math.random() - 0.5) * 10,
+              y: e.y - (e.isBoss ? 48 : 34) - vec.y * 12,
+              vx: -vec.x * 16 + 8,
+              vy: -26 - Math.random() * 14,
+              r: (e.isBoss ? 13 : 9) + Math.random() * 6,
+              opacity: 0.44,
+              exhaust: true,
+              progress: 0
+            });
+          }
+        }
+      }
+
+      const pathObj = ROAD_PATHS[e.pathIdx || 0] || ROAD_PATH;
+      if (e.dist >= pathObj.totalLen) {
+        const wasBoss = e.isBoss;
+        this.state.enemies.splice(i, 1);
+        if (wasBoss) this.syncBossHud(true);
+        this.applyCoreDamage(e.coreDmg);
+        if (this.state.coreMeltdown.active) {
+          this.syncBossHud(true);
+          return;
+        }
+        continue;
+      }
+
+      const pos = sampleRoad(e.dist, e.lateral, pathObj);
+      e.x = pos.x;
+      e.y = pos.y;
+      e.dirX = pos.dx;
+      e.dirY = pos.dy;
+
+      // Smooth angular turn interpolation + hysteresis dir8 quantization!
+      const targetAngle = Math.atan2(pos.dx, -pos.dy);
+      const prevAngle = e.facingAngle !== undefined ? e.facingAngle : targetAngle;
+      const deltaAng = normalizeAngle(targetAngle - prevAngle);
+      e.facingAngle = prevAngle + deltaAng * Math.min(1, simDt * 10.5);
+      e.dir8 = smoothAngleToDir8(e.facingAngle, e.dir8);
+    }
+
+    // 3. Towers firing cycle
+    for (const tower of this.state.towers) {
+      if ((tower.deployProgress ?? 1) < 1) {
+        tower.deployProgress = Math.min(1, (tower.deployProgress || 0) + simDt * 1.35);
+      }
+      if (tower.fireGlow > 0) tower.fireGlow = Math.max(0, tower.fireGlow - simDt * 2.8);
+      if (tower.heat > 0) {
+        tower.heat = Math.max(0, tower.heat - simDt * 0.16);
+        tower.steamTimer = (tower.steamTimer || 0) - simDt;
+        if (tower.heat > 0.08 && tower.steamTimer <= 0 && this.state.barrelSteam.length < 48) {
+          tower.steamTimer = 0.11 + (1 - tower.heat) * 0.22;
+          const muzzles = this.renderer.getWorldMuzzles(tower);
+          for (const m of muzzles) {
+            this.state.barrelSteam.push({
+              x: m.x + (Math.random() - 0.5) * 6,
+              y: m.y - 2 + (Math.random() - 0.5) * 5,
+              vx: 7 + Math.random() * 12,
+              vy: -18 - Math.random() * 18,
+              r: 9 + Math.random() * 8 * (0.6 + tower.heat * 0.6),
+              rot: Math.random() * Math.PI * 2,
+              vrot: (Math.random() - 0.5) * 1.1,
+              opacity: 0.22 + tower.heat * 0.28,
+              hot: tower.heat > 0.45,
+              progress: 0
+            });
+          }
+        }
+      }
+      if (tower.cooldown > 0) tower.cooldown -= simDt;
+
+      const def = TOWER_DEFS[tower.type] || TOWER_DEFS.plasma;
+      const baseStats = def.levels[tower.level - 1];
+      const rankInfo = this.getActiveTowerRank(tower.kills || 0);
+      const stats = {
+        ...baseStats,
+        damage: baseStats.damage * rankInfo.dmgMult,
+        fireRate: baseStats.fireRate * rankInfo.rateMult,
+        range: baseStats.range * rankInfo.rangeMult
+      };
+      const liveTarget = this.acquireTarget(tower, stats.range, def.canTargetAir !== false);
+
+      if (liveTarget) {
+        const aimY = liveTarget.y - (liveTarget.flyHeight || 0);
+        tower.dir8 = angleToDir8(liveTarget.x - tower.x, aimY - tower.y);
+      }
+
+      if (tower.type === "vulcan") {
+        const targetVel = liveTarget ? stats.fireRate * 6 : 0;
+        if (liveTarget) {
+          tower.spinVel = Math.min(targetVel, (tower.spinVel || 0) + simDt * targetVel * 6.5);
+        } else {
+          tower.spinVel = Math.max(0, (tower.spinVel || 0) - simDt * 42);
+        }
+
+        const prevPhase = tower.spinPhase || 0;
+        const nextPhase = prevPhase + tower.spinVel * simDt;
+        const wrapped = Math.floor(nextPhase / 6) > Math.floor(prevPhase / 6);
+        tower.spinPhase = nextPhase % 6;
+
+        if (tower.spinVel > 0.5) {
+          tower.animFrame = Math.floor(tower.spinPhase) % 6;
+        } else {
+          tower.animFrame = 0;
+          tower.spinPhase = 0;
+        }
+
+        if (liveTarget && wrapped && tower.spinVel >= targetVel * 0.45) {
+          tower.fireGlow = 0.85;
+          this.fireVulcanBurst(tower, stats, liveTarget);
+        }
+        continue;
+      }
+
+      if (tower.type === "tesla") {
+        const CHARGE_DUR = 0.24;
+        const POST_DUR = 0.26;
+        if (tower.charging) {
+          tower.chargeElapsed += simDt;
+          if (liveTarget) tower.pendingTarget = liveTarget;
+          if (tower.chargeElapsed < CHARGE_DUR) {
+            const u = tower.chargeElapsed / CHARGE_DUR;
+            tower.animFrame = Math.min(7, 1 + Math.floor(u * 7));
+          } else {
+            tower.charging = false;
+            tower.animFrame = 8;
+            tower.postFireTimer = POST_DUR;
+            tower.fireGlow = 1.0;
+            tower.cooldown = Math.max(0.35, 1 / stats.fireRate - CHARGE_DUR);
+            this.fireTeslaChain(tower, stats, liveTarget || tower.pendingTarget);
+            tower.pendingTarget = null;
+          }
+        } else {
+          if (tower.postFireTimer > 0) {
+            tower.postFireTimer = Math.max(0, tower.postFireTimer - simDt);
+            const uOut = 1 - tower.postFireTimer / POST_DUR;
+            tower.animFrame = tower.postFireTimer > 0 ? Math.min(11, 8 + Math.floor(uOut * 4)) : 0;
+          } else {
+            tower.animFrame = 0;
+          }
+          if (liveTarget && tower.cooldown <= 0) {
+            tower.charging = true;
+            tower.chargeElapsed = 0;
+            tower.animFrame = 1;
+            tower.pendingTarget = liveTarget;
+            sfx.playTeslaCharge();
+          }
+        }
+        continue;
+      }
+
+      if (tower.type === "gauss") {
+        const CHARGE_DUR = 0.22;
+        const POST_DUR = 0.34;
+        if (tower.charging) {
+          tower.chargeElapsed += simDt;
+          if (liveTarget) tower.pendingTarget = liveTarget;
+          if (tower.chargeElapsed < CHARGE_DUR) {
+            const u = tower.chargeElapsed / CHARGE_DUR;
+            tower.animFrame = Math.min(3, 1 + Math.floor(u * 3));
+          } else {
+            tower.charging = false;
+            tower.animFrame = 4;
+            tower.postFireTimer = POST_DUR;
+            tower.fireGlow = 1.0;
+            tower.cooldown = Math.max(0.45, 1 / stats.fireRate - CHARGE_DUR);
+            this.fireGaussRail(tower, stats, liveTarget || tower.pendingTarget);
+            tower.pendingTarget = null;
+          }
+        } else {
+          if (tower.postFireTimer > 0) {
+            tower.postFireTimer = Math.max(0, tower.postFireTimer - simDt);
+            const uOut = 1 - tower.postFireTimer / POST_DUR;
+            tower.animFrame = tower.postFireTimer > 0 ? Math.min(7, 4 + Math.floor(uOut * 4)) : 0;
+          } else {
+            tower.animFrame = 0;
+          }
+          if (liveTarget && tower.cooldown <= 0) {
+            tower.charging = true;
+            tower.chargeElapsed = 0;
+            tower.animFrame = 1;
+            tower.pendingTarget = liveTarget;
+          }
+        }
+        continue;
+      }
+
+      if (tower.charging) {
+        const CHARGE_DUR = 0.16;
+        tower.chargeElapsed += simDt;
+        if (liveTarget) tower.pendingTarget = liveTarget;
+
+        if (tower.chargeElapsed < CHARGE_DUR) {
+          const u = tower.chargeElapsed / CHARGE_DUR;
+          tower.animFrame = Math.min(5, 1 + Math.floor(u * 5));
+        } else {
+          tower.charging = false;
+          tower.animFrame = 6;
+          tower.postFireTimer = 0.30;
+          tower.fireGlow = 1.0;
+          tower.cooldown = Math.max(0.24, 1 / stats.fireRate - CHARGE_DUR);
+          this.dischargePlasmaBarrels(tower, stats, liveTarget || tower.pendingTarget);
+          tower.pendingTarget = null;
+        }
+      } else {
+        const POST_DUR = 0.30;
+        if (tower.postFireTimer > 0) {
+          tower.postFireTimer = Math.max(0, tower.postFireTimer - simDt);
+          if (tower.postFireTimer > 0) {
+            const uOut = 1.0 - tower.postFireTimer / POST_DUR;
+            tower.animFrame = Math.min(11, 6 + Math.floor(uOut * 6));
+          } else {
+            tower.animFrame = 0;
+          }
+        } else {
+          tower.animFrame = 0;
+        }
+
+        if (liveTarget && tower.cooldown <= 0) {
+          tower.charging = true;
+          tower.chargeElapsed = 0;
+          tower.animFrame = 1;
+          tower.pendingTarget = liveTarget;
+        }
+      }
+    }
+
+    // 4. Flying Plasma Projectiles
+    for (let i = this.state.projectiles.length - 1; i >= 0; i--) {
+      const p = this.state.projectiles[i];
+      p.age = (p.age || 0) + simDt;
+      const dx = p.tx - p.x;
+      const dy = p.ty - p.y;
+      const dist = Math.hypot(dx, dy);
+      const step = p.speed * simDt;
+
+      if (p.history) {
+        p.history.push({ x: p.x - Math.cos(p.angle) * 14, y: p.y - Math.sin(p.angle) * 14 });
+        if (p.history.length > 10) p.history.shift();
+      }
+
+      p.trailTimer -= simDt;
+      if (p.trailTimer <= 0) {
+        p.trailTimer = 0.020;
+        this.state.plasmaTrails.push({
+          x: p.x - Math.cos(p.angle) * 24 + (Math.random() - 0.5) * 5,
+          y: p.y - Math.sin(p.angle) * 24 + (Math.random() - 0.5) * 5,
+          size: 3.2 + Math.random() * 2.2,
+          alpha: 0.80
+        });
+      }
+
+      if (dist <= step + 8) {
+        this.resolvePlasmaImpact(p);
+        this.state.projectiles.splice(i, 1);
+      } else {
+        p.angle = Math.atan2(dy, dx);
+        p.x += (dx / dist) * step;
+        p.y += (dy / dist) * step;
+      }
+    }
+
+    // 5. Update combat VFX lists
+    this.tickList(this.state.tracers, simDt, (tr) => {
+      tr.progress += simDt * 12.5;
+      return tr.progress < 1;
+    });
+    this.tickList(this.state.vulcanFlashes, simDt, (vf) => {
+      vf.progress += simDt * 14.0;
+      return vf.progress < 1;
+    });
+    this.tickList(this.state.teslaBolts, simDt, (tb) => {
+      tb.age += simDt;
+      return tb.age < tb.delay + tb.dur;
+    });
+    this.tickList(this.state.gaussBeams, simDt, (gb) => {
+      gb.progress += simDt * 2.8;
+      return gb.progress < 1;
+    });
+    this.tickList(this.state.repairBeams, simDt, (rb) => {
+      rb.progress += simDt * 2.6;
+      return rb.progress < 1;
+    });
+    this.tickList(this.state.armorIcons, simDt, (ic) => {
+      ic.y -= simDt * 26;
+      ic.progress += simDt * 1.45;
+      return ic.progress < 1;
+    });
+    this.tickList(this.state.coreShieldRipples, simDt, (sr) => {
+      sr.progress += simDt * 1.85;
+      return sr.progress < 1;
+    });
+    this.tickList(this.state.hitSparks, simDt, (sp) => {
+      sp.x += sp.vx * simDt;
+      sp.y += sp.vy * simDt;
+      sp.vy += 190 * simDt;
+      sp.alpha -= simDt * 4.2;
+      return sp.alpha > 0;
+    });
+    this.tickList(this.state.rankUpRings, simDt, (rg) => {
+      rg.progress += simDt * 1.65;
+      return rg.progress < 1;
+    });
+    this.tickList(this.state.muzzlePlumes, simDt, (mp) => {
+      mp.progress += simDt * 3.1;
+      return mp.progress < 1;
+    });
+    this.tickList(this.state.plasmaTrails, simDt, (tr) => {
+      tr.size *= 0.94;
+      tr.alpha -= simDt * 3.4;
+      return tr.alpha > 0;
+    });
+    this.tickList(this.state.shockwaves, simDt, (s) => {
+      s.r += (s.maxR - s.r) * Math.min(1, simDt * 12);
+      s.alpha -= simDt * 3.4;
+      return s.alpha > 0;
+    });
+    this.tickList(this.state.explosions, simDt, (ex) => {
+      ex.progress += simDt * (ex.kind === "plasma" ? 2.6 : 2.8);
+      return ex.progress < 1;
+    });
+    this.tickList(this.state.scorchDecals, simDt, (sc) => {
+      sc.alpha -= simDt * 0.16;
+      return sc.alpha > 0;
+    });
+    this.tickList(this.state.floatingTexts, simDt, (ft) => {
+      ft.y -= simDt * 38;
+      ft.alpha -= simDt * 1.15;
+      return ft.alpha > 0;
+    });
+  }
+
+  updatePortalAndCoreAmbient(simDt, dt) {
     this.state.portalAmbientTimer -= simDt;
     if (this.state.portalAmbientTimer <= 0) {
       this.state.portalAmbientTimer = this.state.spawningActive ? 0.045 : 0.085;
       const startPt = sampleRoad(0, 0);
-      // 1. Ambient swirling/escaping streak spark from the portal rim!
       if (this.state.portalEmbers.length < 56) {
         const theta = Math.random() * Math.PI * 2;
         const rad = 28 + Math.random() * 44;
@@ -1058,7 +1766,6 @@ class SectorAegisGame {
           alpha: 0.88
         });
       }
-      // 2. Soft rising crimson-lit smoke/heat wisp near upper arch lip
       if (this.state.portalWisps.length < 10 && Math.random() < 0.42) {
         this.state.portalWisps.push({
           x: startPt.x - 18 + (Math.random() - 0.5) * 58,
@@ -1071,7 +1778,6 @@ class SectorAegisGame {
       }
     }
 
-    // 3. Occasional crisp crackling plasma lightning arcs between inner stargate emitters!
     this.state.portalArcTimer -= simDt;
     if (this.state.portalArcTimer <= 0) {
       this.state.portalArcTimer = (this.state.spawningActive ? 0.16 : 0.36) + Math.random() * 0.28;
@@ -1084,7 +1790,6 @@ class SectorAegisGame {
         const pts = [{ x: x0, y: y0 }];
         for (let s = 1; s <= 5; s++) {
           const u = s / 6;
-          // Bow slightly inward toward vortex + jagged electric jitter
           const bx = (x0 + (x1 - x0) * u) * 0.84 + (Math.random() - 0.5) * 14;
           const by = (y0 + (y1 - y0) * u) * 0.84 + (Math.random() - 0.5) * 14;
           pts.push({ x: bx, y: by });
@@ -1101,7 +1806,6 @@ class SectorAegisGame {
     this.tickList(this.state.portalEmbers, simDt, (em) => {
       em.x += em.vx * simDt;
       em.y += em.vy * simDt;
-      // Subtle upward thermal buoyancy + drag
       em.vy -= 14 * simDt;
       em.vx *= 0.975;
       em.vy *= 0.975;
@@ -1120,7 +1824,7 @@ class SectorAegisGame {
       return arc.progress < 1;
     });
 
-    // Continuous 60 FPS Houdini ambient volumetric particles for the Command Reactor Core!
+    const md = this.state.coreMeltdown;
     const coreProp = WORLD_PROPS.find((p) => p.key === "command_core");
     if (coreProp) {
       const cr = this.renderer.coreCrown || { cx: 220, cy: 108, rx: 67, ry: 36 };
@@ -1140,7 +1844,6 @@ class SectorAegisGame {
       this.state.coreAmbientTimer -= simDt;
       if (this.state.coreAmbientTimer <= 0) {
         this.state.coreAmbientTimer = coreTier === "red" ? 0.045 : coreTier === "orange" ? 0.068 : 0.085;
-        // 1. Rising ionized fusion sparks (or smoldering crater embers if ruined!)
         if (this.state.coreSparks.length < (coreTier === "red" ? 54 : 34)) {
           const fromCrown = coreTier === "ruined" || Math.random() < 0.72;
           const theta = Math.random() * Math.PI * 2;
@@ -1161,7 +1864,6 @@ class SectorAegisGame {
             alert: coreTier === "red" || coreTier === "ruined"
           });
         }
-        // 2. Soft rising ionized cooling mist wisp above the reactor crown
         if (coreTier !== "ruined" && this.state.coreWisps.length < 8 && Math.random() < 0.36) {
           this.state.coreWisps.push({
             x: ccx + (Math.random() - 0.5) * cr.rx * sx,
@@ -1174,7 +1876,6 @@ class SectorAegisGame {
         }
       }
 
-      // 2b. Dark battle damage smoke rising from cracked armor (Orange/Red) & blown-out Ruined crater!
       if (coreTier !== "cyan") {
         this.state.coreSmokeTimer -= simDt;
         if (this.state.coreSmokeTimer <= 0) {
@@ -1201,7 +1902,6 @@ class SectorAegisGame {
         }
       }
 
-      // 3. Occasional crisp electric micro-arcs across the reactor crown rim (faster in Orange/Red!)
       if (coreTier !== "ruined") {
         this.state.coreArcTimer -= simDt;
         if (this.state.coreArcTimer <= 0) {
@@ -1260,7 +1960,6 @@ class SectorAegisGame {
       return arc.progress < 1;
     });
 
-    // Atmospheric Dust Motes + Industrial Floor-Grate Steam + Hot Barrel Cooling Smoke!
     for (const dm of this.state.dustMotes) {
       dm.x += (dm.vx + Math.sin(this.state.waveElapsed * 0.7 + dm.phase) * 5) * dt;
       dm.y += (dm.vy + Math.cos(this.state.waveElapsed * 0.5 + dm.phase) * 3.5) * dt;
@@ -1318,400 +2017,6 @@ class SectorAegisGame {
       ed.progress += dt * (ed.exhaust ? 0.95 : 1.5);
       return ed.progress < 1;
     });
-
-    // If meltdown is active or game is over, keep explosions/particles ticking but pause combat spawning!
-    if (this.state.gameOver || md.active) {
-      this.tickList(this.state.explosions, dt, (ex) => {
-        ex.progress += dt * 1.35;
-        return ex.progress < 1;
-      });
-      this.tickList(this.state.floatingTexts, dt, (ft) => {
-        ft.y -= 28 * dt;
-        ft.alpha -= dt * 0.9;
-        return ft.alpha > 0;
-      });
-      return;
-    }
-
-    // 1. Spawn enemies
-    while (this.state.spawnQueue.length > 0 && this.state.spawnQueue[0].spawnTime <= this.state.waveElapsed) {
-      const item = this.state.spawnQueue.shift();
-      this.spawnEnemy(item.type, item.hpMult);
-    }
-    if (this.state.spawningActive && this.state.spawnQueue.length === 0) {
-      this.state.spawningActive = false;
-      // Start 14s auto-wave countdown for the next wave (Wave 1 always waits for player!)
-      if (this.canCallNextWave() && this.state.waveIndex >= 1) {
-        this.state.autoWaveTimer = this.state.autoWaveDuration;
-      }
-      this.syncHud();
-    }
-
-    // Auto-wave countdown timer between waves (waves 2..20+): awards early-call bonus when clicked before 0!
-    if (!this.state.spawningActive && this.state.autoWaveTimer > 0 && this.canCallNextWave()) {
-      this.state.autoWaveTimer -= simDt;
-      if (this.state.autoWaveTimer <= 0) {
-        this.state.autoWaveTimer = 0;
-        this.triggerNextWave(true);
-      } else {
-        this.syncWaveButtonOnly();
-      }
-    }
-
-    // 2. Move enemies
-    for (let i = this.state.enemies.length - 1; i >= 0; i--) {
-      const e = this.state.enemies[i];
-      if (e.slowTimer > 0) {
-        e.slowTimer -= simDt;
-        if (e.slowTimer <= 0) e.slowPct = 0;
-      }
-      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - simDt);
-
-      const curSpeed = e.baseSpeed * (1 - e.slowPct);
-      e.dist += curSpeed * simDt;
-      const animRate = e.type === "scout_drone" ? 0.095 : e.type === "tire_walker" ? 0.095 : e.type === "assault_mech" ? 0.085 : 0.14;
-      e.walkPhase = (e.walkPhase + curSpeed * simDt * animRate) % 6;
-
-      // Kick up road dust under feet/treads + diesel exhaust puffs from Siege Tanks!
-      e.dustTimer = (e.dustTimer || 0) - simDt;
-      if (e.dustTimer <= 0 && e.dist > 22 && this.state.enemyDust.length < 55) {
-        e.dustTimer = e.type === "siege_behemoth" ? 0.12 : e.type === "assault_mech" ? 0.24 : 0.30;
-        const vec = DIR8_VECS[e.dir8] || { x: 1, y: 0 };
-        this.state.enemyDust.push({
-          x: e.x - vec.x * (e.radius * 0.55) + (Math.random() - 0.5) * 12,
-          y: e.y - vec.y * (e.radius * 0.35) + (Math.random() - 0.5) * 6,
-          vx: -vec.x * 12 + (Math.random() - 0.5) * 10,
-          vy: -8 - Math.random() * 8,
-          r: e.type === "siege_behemoth" ? 10 : 6,
-          opacity: e.type === "siege_behemoth" ? 0.34 : 0.22,
-          exhaust: false,
-          progress: 0
-        });
-        if (e.type === "siege_behemoth") {
-          this.state.enemyDust.push({
-            x: e.x - vec.x * 26 + (Math.random() - 0.5) * 10,
-            y: e.y - 34 - vec.y * 12,
-            vx: -vec.x * 16 + 8,
-            vy: -26 - Math.random() * 14,
-            r: 9 + Math.random() * 6,
-            opacity: 0.42,
-            exhaust: true,
-            progress: 0
-          });
-        }
-      }
-
-      const pathObj = ROAD_PATHS[e.pathIdx || 0] || ROAD_PATH;
-      if (e.dist >= pathObj.totalLen) {
-        this.state.enemies.splice(i, 1);
-        this.applyCoreDamage(e.coreDmg);
-        if (this.state.coreMeltdown.active) return;
-        continue;
-      }
-
-      const pos = sampleRoad(e.dist, e.lateral, pathObj);
-      e.x = pos.x;
-      e.y = pos.y;
-      e.dirX = pos.dx;
-      e.dirY = pos.dy;
-      e.dir8 = angleToDir8(pos.dx, pos.dy);
-    }
-
-    if (
-      !this.state.endlessMode &&
-      !this.state.victoryShown &&
-      this.state.waveIndex >= WAVES.length &&
-      !this.state.spawningActive &&
-      this.state.enemies.length === 0
-    ) {
-      this.onVictory();
-    }
-
-    // 3. Hero Plasma Turret Shaft Deployment, Mag-Levitation & Zero-Recoil Firing Cycle!
-    for (const tower of this.state.towers) {
-      if ((tower.deployProgress ?? 1) < 1) {
-        tower.deployProgress = Math.min(1, (tower.deployProgress || 0) + simDt * 1.35);
-      }
-      if (tower.fireGlow > 0) tower.fireGlow = Math.max(0, tower.fireGlow - simDt * 2.8);
-      if (tower.heat > 0) {
-        tower.heat = Math.max(0, tower.heat - simDt * 0.16);
-        tower.steamTimer = (tower.steamTimer || 0) - simDt;
-        if (tower.heat > 0.08 && tower.steamTimer <= 0 && this.state.barrelSteam.length < 48) {
-          tower.steamTimer = 0.11 + (1 - tower.heat) * 0.22;
-          const muzzles = this.renderer.getWorldMuzzles(tower);
-          for (const m of muzzles) {
-            this.state.barrelSteam.push({
-              x: m.x + (Math.random() - 0.5) * 6,
-              y: m.y - 2 + (Math.random() - 0.5) * 5,
-              vx: 7 + Math.random() * 12,
-              vy: -18 - Math.random() * 18,
-              r: 9 + Math.random() * 8 * (0.6 + tower.heat * 0.6),
-              rot: Math.random() * Math.PI * 2,
-              vrot: (Math.random() - 0.5) * 1.1,
-              opacity: 0.22 + tower.heat * 0.28,
-              hot: tower.heat > 0.45,
-              progress: 0
-            });
-          }
-        }
-      }
-      if (tower.cooldown > 0) tower.cooldown -= simDt;
-
-      const def = TOWER_DEFS[tower.type] || TOWER_DEFS.plasma;
-      const baseStats = def.levels[tower.level - 1];
-      const rankInfo = this.getActiveTowerRank(tower.kills || 0);
-      const stats = {
-        ...baseStats,
-        damage: baseStats.damage * rankInfo.dmgMult,
-        fireRate: baseStats.fireRate * rankInfo.rateMult,
-        range: baseStats.range * rankInfo.rangeMult
-      };
-      const liveTarget = this.acquireTarget(tower, stats.range);
-
-      if (liveTarget) {
-        tower.dir8 = angleToDir8(liveTarget.x - tower.x, liveTarget.y - tower.y);
-      }
-
-      if (tower.type === "vulcan") {
-        // Physically synchronized 6-barrel Gatling rotation:
-        // 6 frames = 60° (1 barrel pitch), so spinVel = fireRate * 6 frames/sec!
-        // Shots fire EXACTLY when the rotating barrel passes top dead center (each 6-frame wrap),
-        // with fast spin-up and smooth inertial coast-down after a burst!
-        const targetVel = liveTarget ? stats.fireRate * 6 : 0;
-        if (liveTarget) {
-          tower.spinVel = Math.min(targetVel, (tower.spinVel || 0) + simDt * targetVel * 6.5);
-        } else {
-          tower.spinVel = Math.max(0, (tower.spinVel || 0) - simDt * 42);
-        }
-
-        const prevPhase = tower.spinPhase || 0;
-        const nextPhase = prevPhase + tower.spinVel * simDt;
-        const wrapped = Math.floor(nextPhase / 6) > Math.floor(prevPhase / 6);
-        tower.spinPhase = nextPhase % 6;
-
-        if (tower.spinVel > 0.5) {
-          tower.animFrame = Math.floor(tower.spinPhase) % 6;
-        } else {
-          tower.animFrame = 0;
-          tower.spinPhase = 0;
-        }
-
-        if (liveTarget && wrapped && tower.spinVel >= targetVel * 0.45) {
-          tower.fireGlow = 0.85;
-          this.fireVulcanBurst(tower, stats, liveTarget);
-        }
-        continue;
-      }
-
-      if (tower.type === "tesla") {
-        // 12-frame high-voltage coil charge wave (frames 1..7 over 0.24s) -> Branching Chain Lightning Discharge (frame 8) -> cooldown (9..11)!
-        const CHARGE_DUR = 0.24;
-        const POST_DUR = 0.26;
-        if (tower.charging) {
-          tower.chargeElapsed += simDt;
-          if (liveTarget) tower.pendingTarget = liveTarget;
-          if (tower.chargeElapsed < CHARGE_DUR) {
-            const u = tower.chargeElapsed / CHARGE_DUR;
-            tower.animFrame = Math.min(7, 1 + Math.floor(u * 7));
-          } else {
-            tower.charging = false;
-            tower.animFrame = 8;
-            tower.postFireTimer = POST_DUR;
-            tower.fireGlow = 1.0;
-            tower.cooldown = Math.max(0.35, 1 / stats.fireRate - CHARGE_DUR);
-            this.fireTeslaChain(tower, stats, liveTarget || tower.pendingTarget);
-            tower.pendingTarget = null;
-          }
-        } else {
-          if (tower.postFireTimer > 0) {
-            tower.postFireTimer = Math.max(0, tower.postFireTimer - simDt);
-            const uOut = 1 - tower.postFireTimer / POST_DUR;
-            tower.animFrame = tower.postFireTimer > 0 ? Math.min(11, 8 + Math.floor(uOut * 4)) : 0;
-          } else {
-            tower.animFrame = 0;
-          }
-          if (liveTarget && tower.cooldown <= 0) {
-            tower.charging = true;
-            tower.chargeElapsed = 0;
-            tower.animFrame = 1;
-            tower.pendingTarget = liveTarget;
-            sfx.playTeslaCharge();
-          }
-        }
-        continue;
-      }
-
-      if (tower.type === "gauss") {
-        // 8-frame electromagnetic rail induction surge (frames 1..3 over 0.22s) -> Hypersonic Siege Rail Beam (frame 4) -> cool (5..7)!
-        const CHARGE_DUR = 0.22;
-        const POST_DUR = 0.34;
-        if (tower.charging) {
-          tower.chargeElapsed += simDt;
-          if (liveTarget) tower.pendingTarget = liveTarget;
-          if (tower.chargeElapsed < CHARGE_DUR) {
-            const u = tower.chargeElapsed / CHARGE_DUR;
-            tower.animFrame = Math.min(3, 1 + Math.floor(u * 3));
-          } else {
-            tower.charging = false;
-            tower.animFrame = 4;
-            tower.postFireTimer = POST_DUR;
-            tower.fireGlow = 1.0;
-            tower.cooldown = Math.max(0.45, 1 / stats.fireRate - CHARGE_DUR);
-            this.fireGaussRail(tower, stats, liveTarget || tower.pendingTarget);
-            tower.pendingTarget = null;
-          }
-        } else {
-          if (tower.postFireTimer > 0) {
-            tower.postFireTimer = Math.max(0, tower.postFireTimer - simDt);
-            const uOut = 1 - tower.postFireTimer / POST_DUR;
-            tower.animFrame = tower.postFireTimer > 0 ? Math.min(7, 4 + Math.floor(uOut * 4)) : 0;
-          } else {
-            tower.animFrame = 0;
-          }
-          if (liveTarget && tower.cooldown <= 0) {
-            tower.charging = true;
-            tower.chargeElapsed = 0;
-            tower.animFrame = 1;
-            tower.pendingTarget = liveTarget;
-          }
-        }
-        continue;
-      }
-
-      if (tower.charging) {
-        // 12-frame zero-recoil barrel coil surge:
-        // Pre-discharge wave travels smoothly along barrel ribs across Frames 1..5 over 0.16s -> Peak Discharge at Frame 6!
-        const CHARGE_DUR = 0.16;
-        tower.chargeElapsed += simDt;
-        if (liveTarget) tower.pendingTarget = liveTarget;
-
-        if (tower.chargeElapsed < CHARGE_DUR) {
-          const u = tower.chargeElapsed / CHARGE_DUR;
-          tower.animFrame = Math.min(5, 1 + Math.floor(u * 5));
-        } else {
-          // DISCHARGE! Frame 6 + 16-frame Muzzle Plasma Exhaust + 1 or 2 Parallel 12-frame Boiling Plasma Slugs!
-          tower.charging = false;
-          tower.animFrame = 6;
-          tower.postFireTimer = 0.30;
-          tower.fireGlow = 1.0;
-          tower.cooldown = Math.max(0.24, 1 / stats.fireRate - CHARGE_DUR);
-          this.dischargePlasmaBarrels(tower, stats, liveTarget || tower.pendingTarget);
-          tower.pendingTarget = null;
-        }
-      } else {
-        // Smooth post-shot thermal venting & cooling across Frames 6 -> 7 -> 8 -> 9 -> 10 -> 11 -> 0 (Idle)
-        const POST_DUR = 0.30;
-        if (tower.postFireTimer > 0) {
-          tower.postFireTimer = Math.max(0, tower.postFireTimer - simDt);
-          if (tower.postFireTimer > 0) {
-            const uOut = 1.0 - tower.postFireTimer / POST_DUR; // 0 -> 1
-            tower.animFrame = Math.min(11, 6 + Math.floor(uOut * 6));
-          } else {
-            tower.animFrame = 0;
-          }
-        } else {
-          tower.animFrame = 0;
-        }
-
-        if (liveTarget && tower.cooldown <= 0) {
-          tower.charging = true;
-          tower.chargeElapsed = 0;
-          tower.animFrame = 1;
-          tower.pendingTarget = liveTarget;
-        }
-      }
-    }
-
-    // 4. Update flying Plasma Slugs (12-frame boiling loop + continuous slipstream ribbon!)
-    for (let i = this.state.projectiles.length - 1; i >= 0; i--) {
-      const p = this.state.projectiles[i];
-      p.age = (p.age || 0) + simDt;
-      const dx = p.tx - p.x;
-      const dy = p.ty - p.y;
-      const dist = Math.hypot(dx, dy);
-      const step = p.speed * simDt;
-
-      if (p.history) {
-        p.history.push({ x: p.x - Math.cos(p.angle) * 14, y: p.y - Math.sin(p.angle) * 14 });
-        if (p.history.length > 10) p.history.shift();
-      }
-
-      p.trailTimer -= simDt;
-      if (p.trailTimer <= 0) {
-        p.trailTimer = 0.020;
-        this.state.plasmaTrails.push({
-          x: p.x - Math.cos(p.angle) * 24 + (Math.random() - 0.5) * 5,
-          y: p.y - Math.sin(p.angle) * 24 + (Math.random() - 0.5) * 5,
-          size: 3.2 + Math.random() * 2.2,
-          alpha: 0.80
-        });
-      }
-
-      if (dist <= step + 8) {
-        this.resolvePlasmaImpact(p);
-        this.state.projectiles.splice(i, 1);
-      } else {
-        p.angle = Math.atan2(dy, dx);
-        p.x += (dx / dist) * step;
-        p.y += (dy / dist) * step;
-      }
-    }
-
-    // 5. Update Vulcan Tracers, Tesla Bolts, Gauss Beams, Muzzle Flashes, Armor Sparks & Plasma VFX
-    this.tickList(this.state.tracers, simDt, (tr) => {
-      tr.progress += simDt * 12.5;
-      return tr.progress < 1;
-    });
-    this.tickList(this.state.vulcanFlashes, simDt, (vf) => {
-      vf.progress += simDt * 14.0;
-      return vf.progress < 1;
-    });
-    this.tickList(this.state.teslaBolts, simDt, (tb) => {
-      tb.age += simDt;
-      return tb.age < tb.delay + tb.dur;
-    });
-    this.tickList(this.state.gaussBeams, simDt, (gb) => {
-      gb.progress += simDt * 2.8;
-      return gb.progress < 1;
-    });
-    this.tickList(this.state.hitSparks, simDt, (sp) => {
-      sp.x += sp.vx * simDt;
-      sp.y += sp.vy * simDt;
-      sp.vy += 190 * simDt;
-      sp.alpha -= simDt * 4.2;
-      return sp.alpha > 0;
-    });
-    this.tickList(this.state.rankUpRings, simDt, (rg) => {
-      rg.progress += simDt * 1.65;
-      return rg.progress < 1;
-    });
-    this.tickList(this.state.muzzlePlumes, simDt, (mp) => {
-      mp.progress += simDt * 3.1; // 16 smooth frames over ~0.32s (~50 FPS!)
-      return mp.progress < 1;
-    });
-    this.tickList(this.state.plasmaTrails, simDt, (tr) => {
-      tr.size *= 0.94;
-      tr.alpha -= simDt * 3.4;
-      return tr.alpha > 0;
-    });
-    this.tickList(this.state.shockwaves, simDt, (s) => {
-      s.r += (s.maxR - s.r) * Math.min(1, simDt * 12);
-      s.alpha -= simDt * 3.4;
-      return s.alpha > 0;
-    });
-    this.tickList(this.state.explosions, simDt, (ex) => {
-      ex.progress += simDt * (ex.kind === "plasma" ? 2.6 : 2.8); // 16 frames over ~0.38s
-      return ex.progress < 1;
-    });
-    this.tickList(this.state.scorchDecals, simDt, (sc) => {
-      sc.alpha -= simDt * 0.16;
-      return sc.alpha > 0;
-    });
-    this.tickList(this.state.floatingTexts, simDt, (ft) => {
-      ft.y -= simDt * 38;
-      ft.alpha -= simDt * 1.15;
-      return ft.alpha > 0;
-    });
   }
 
   tickList(arr, dt, keepFn) {
@@ -1720,16 +2025,18 @@ class SectorAegisGame {
     }
   }
 
-  acquireTarget(tower, range) {
+  acquireTarget(tower, range, canTargetAir = true) {
     let best = null;
     let bestScore = -Infinity;
     for (const e of this.state.enemies) {
+      if (e.flying && !canTargetAir) continue;
       const d = isoDistance(tower.x, tower.y, e.x, e.y);
       if (d > range) continue;
       const pathObj = ROAD_PATHS[e.pathIdx || 0] || ROAD_PATH;
       const prog = e.dist / Math.max(1, pathObj.totalLen);
+      const effPool = e.hp + (e.shield || 0);
       const score =
-        tower.priority === "first" ? prog : tower.priority === "strong" ? e.hp * 1000 + prog : -d;
+        tower.priority === "first" ? prog : tower.priority === "strong" ? effPool * 1000 + prog : -d;
       if (score > bestScore) {
         bestScore = score;
         best = e;
@@ -1742,7 +2049,7 @@ class SectorAegisGame {
     sfx.playTeslaZap();
     const orb = this.renderer.getWorldMuzzles(tower)[0];
     const maxChains = stats.chains || 3;
-    const JUMP_RANGE = 195;
+    const JUMP_RANGE = 205;
 
     if (!firstTarget || firstTarget.id == null) {
       const tx = firstTarget ? firstTarget.x : tower.x + 180;
@@ -1762,7 +2069,7 @@ class SectorAegisGame {
     for (let hop = 0; hop < maxChains && cur; hop++) {
       hitSet.add(cur.id);
       const tx = cur.x;
-      const ty = cur.y - 18;
+      const ty = cur.y - (cur.flyHeight || 0) - 18;
       this.state.teslaBolts.push({
         x0: fromX,
         y0: fromY,
@@ -1777,9 +2084,9 @@ class SectorAegisGame {
 
       const hopDmg = stats.damage * Math.pow(0.80, hop);
       if (this.state.enemies.includes(cur)) {
-        // Tesla electro-shock slows struck enemies!
         if (stats.slowPct > 0) {
-          cur.slowPct = Math.max(cur.slowPct, stats.slowPct);
+          const effSlow = stats.slowPct * (1 - (cur.slowResist || 0));
+          cur.slowPct = Math.max(cur.slowPct, effSlow);
           cur.slowTimer = Math.max(cur.slowTimer, stats.slowDur || 1.6);
         }
         this.damageEnemy(cur, hopDmg, "arc", tower);
@@ -1788,12 +2095,11 @@ class SectorAegisGame {
       fromX = tx;
       fromY = ty;
 
-      // Find nearest unhit enemy within jump range for next cascade hop!
       let nextBest = null;
       let bestD = JUMP_RANGE;
       for (const e of this.state.enemies) {
         if (hitSet.has(e.id)) continue;
-        const d = isoDistance(tx, ty + 18, e.x, e.y);
+        const d = isoDistance(cur.x, cur.y, e.x, e.y);
         if (d < bestD) {
           bestD = d;
           nextBest = e;
@@ -1809,15 +2115,17 @@ class SectorAegisGame {
     const muzzles = this.renderer.getWorldMuzzles(tower);
     const barrelVec = DIR8_VECS[tower.dir8];
     const baseTx = target ? target.x : tower.x + barrelVec.x * 360;
-    const baseTy = target ? target.y - 16 : tower.y + barrelVec.y * 360;
+    const baseTy = target ? target.y - (target.flyHeight || 0) - 16 : tower.y + barrelVec.y * 360;
 
     let midMx = 0, midMy = 0;
     for (const m of muzzles) { midMx += m.x; midMy += m.y; }
     midMx /= muzzles.length;
     midMy /= muzzles.length;
 
+    const totalDamage = stats.damage * (stats.barrels || 1);
+    const pierceMax = stats.pierceMax || 1;
     const beamAng = Math.atan2(baseTy - midMy, baseTx - midMx);
-    const beamLen = stats.pierceLine ? stats.range + 95 : Math.hypot(baseTx - midMx, baseTy - midMy);
+    const beamLen = pierceMax > 1 ? stats.range + 75 : Math.hypot(baseTx - midMx, baseTy - midMy);
     const endX = midMx + Math.cos(beamAng) * beamLen;
     const endY = midMy + Math.sin(beamAng) * beamLen;
 
@@ -1833,30 +2141,37 @@ class SectorAegisGame {
       });
     }
 
-    // Apply Siege armor-piercing damage: single heavy hit on Lv1, full line-pierce on Lv2!
-    if (stats.pierceLine) {
+    if (pierceMax > 1) {
       const ux = Math.cos(beamAng), uy = Math.sin(beamAng);
-      for (const e of [...this.state.enemies]) {
+      const candidates = [];
+      for (const e of this.state.enemies) {
+        if (e.flying) continue;
         const vx = e.x - midMx, vy = (e.y - 16) - midMy;
         const proj = vx * ux + vy * uy;
-        if (proj < 0 || proj > beamLen + 20) continue;
+        if (proj < 0 || proj > beamLen + 16) continue;
         const perp = Math.abs(vx * (-uy) + vy * ux);
-        if (perp <= e.radius + 18) {
-          this.damageEnemy(e, stats.damage, "siege", tower);
+        if (perp <= e.radius + 16) {
+          candidates.push({ e, proj });
         }
       }
+      candidates.sort((a, b) => a.proj - b.proj);
+      const falloffs = [1.0, 0.65, 0.45, 0.30];
+      for (let i = 0; i < Math.min(pierceMax, candidates.length); i++) {
+        this.damageEnemy(candidates[i].e, totalDamage * (falloffs[i] || 0.3), "siege", tower);
+      }
     } else if (target && target.id != null && this.state.enemies.includes(target)) {
-      this.damageEnemy(target, stats.damage, "siege", tower);
+      this.damageEnemy(target, totalDamage, "siege", tower);
     }
   }
 
   fireVulcanBurst(tower, stats, target) {
-    sfx.playVulcan(tower.level);
+    const vTier = getTowerVisualTier(tower);
+    sfx.playVulcan(vTier);
     tower.heat = Math.min(1.0, (tower.heat || 0) + 0.18);
     const muzzles = this.renderer.getWorldMuzzles(tower);
     const barrelVec = DIR8_VECS[tower.dir8];
     const txBase = target ? target.x : tower.x + barrelVec.x * 260;
-    const tyBase = target ? target.y - 16 : tower.y + barrelVec.y * 260;
+    const tyBase = target ? target.y - (target.flyHeight || 0) - 16 : tower.y + barrelVec.y * 260;
 
     for (const m of muzzles) {
       const tx = txBase + (Math.random() - 0.5) * 14;
@@ -1874,7 +2189,7 @@ class SectorAegisGame {
         x: m.x,
         y: m.y,
         angle: ang,
-        scale: tower.level >= 2 ? 0.92 : 0.85,
+        scale: vTier >= 2 ? 0.94 : 0.85,
         progress: 0
       });
       if (target && target.id != null && this.state.enemies.includes(target)) {
@@ -1884,10 +2199,10 @@ class SectorAegisGame {
   }
 
   dischargePlasmaBarrels(tower, stats, target) {
-    sfx.playPlasma(tower.level);
+    const vTier = getTowerVisualTier(tower);
+    sfx.playPlasma(vTier);
     tower.heat = Math.min(1.0, (tower.heat || 0) + 0.45);
 
-    // Exact world coordinates of the 1 barrel bore (Lv1) or 2 barrel bores (Lv2)!
     const muzzles = this.renderer.getWorldMuzzles(tower);
     for (const m of muzzles) {
       if (this.state.barrelSteam.length < 56) {
@@ -1906,15 +2221,10 @@ class SectorAegisGame {
       }
     }
     const barrelVec = DIR8_VECS[tower.dir8];
-    const barrelAngle = Math.atan2(barrelVec.y, barrelVec.x);
-
-    // Base target point
     const baseTx = target ? target.x : tower.x + barrelVec.x * 260;
     const baseTy = target ? target.y - 14 : tower.y + barrelVec.y * 260;
 
-    // Compute twin-barrel lateral separation vector so 2 slugs fly in clean parallel formation!
-    let midMx = 0;
-    let midMy = 0;
+    let midMx = 0, midMy = 0;
     for (const m of muzzles) {
       midMx += m.x;
       midMy += m.y;
@@ -1923,14 +2233,12 @@ class SectorAegisGame {
     midMy /= muzzles.length;
 
     for (const m of muzzles) {
-      // Compute exact shot trajectory first so BOTH the muzzle exhaust plume AND plasma slug share 100% identical angle!
       const offX = (m.x - midMx) * 0.85;
       const offY = (m.y - midMy) * 0.85;
       const tx = baseTx + offX;
       const ty = baseTy + offY;
       const flyAngle = Math.atan2(ty - m.y, tx - m.x);
 
-      // 1. Directional Conical Plasma Plume coaxial with the fired plasma slug!
       this.state.muzzlePlumes.push({
         x: m.x,
         y: m.y,
@@ -1939,7 +2247,6 @@ class SectorAegisGame {
         progress: 0
       });
 
-      // 2. Elongated Streaming Plasma Slug preserving parallel barrel offset!
       const sx = m.x + Math.cos(flyAngle) * 8;
       const sy = m.y + Math.sin(flyAngle) * 8;
       this.state.projectiles.push({
@@ -1976,40 +2283,108 @@ class SectorAegisGame {
       y: p.ty + 10,
       r: 16,
       maxR: p.splash,
-      alpha: 0.9
+      alpha: 0.9,
+      color: "rgba(46, 255, 178,"
     });
     this.state.scorchDecals.push({ x: p.tx, y: p.ty + 12, r: 26, alpha: 0.65 });
 
     for (const e of [...this.state.enemies]) {
+      // Ground plasma splash does NOT hit airborne interceptors!
+      if (e.flying) continue;
       const d = isoDistance(p.tx, p.ty + 10, e.x, e.y);
       if (d <= p.splash) {
-        const falloff = 1 - 0.32 * (d / p.splash);
+        const falloff = 1 - 0.30 * (d / p.splash);
         this.damageEnemy(e, p.damage * falloff, "plasma", sourceTower);
       }
     }
   }
 
+  // Warcraft 3 Matrix Damage Resolution + Shield Absorption + Cracked/Intact Shield Visual & Audio Feedback!
   damageEnemy(enemy, rawDmg, damageType = "plasma", sourceTower = null) {
-    const mult = getDamageMultiplier(damageType, enemy.armorType || "medium");
-    const effectiveArmor = Math.max(0, enemy.armor * (damageType === "siege" ? 0.25 : 0.75));
-    const finalDmg = Math.max(1, rawDmg * mult * (1 - effectiveArmor));
-    enemy.hp -= finalDmg;
-    enemy.hitFlash = 0.14;
+    const armorMult = getDamageMultiplier(damageType, enemy.armorType || "medium", enemy.flying);
+    if (armorMult <= 0.01) return;
 
-    // Visual armor-matrix feedback: bright sparks on >=125% effective hit, grey ricochet on <=65%
-    if (this.state.hitSparks.length < 75 && (mult >= 1.25 || mult <= 0.70 || damageType === "kinetic")) {
-      const cnt = mult >= 1.25 ? 4 : 2;
+    const hitY = enemy.y - (enemy.flyHeight || 0);
+    enemy.shieldRegenTimer = enemy.shieldRegenDelay || 3.5;
+
+    let effFeedbackMult = armorMult;
+    let remainingRaw = rawDmg;
+    const hitActiveShield = enemy.shield > 0;
+
+    // 1. Energy Shield absorption layer (Shield Mech)
+    if (hitActiveShield) {
+      const shMult = SHIELD_DAMAGE_MULT[damageType] ?? 1.0;
+      effFeedbackMult = shMult;
+      const shDmg = remainingRaw * shMult;
+      enemy.shieldFlash = 0.22;
+
+      if (shDmg < enemy.shield) {
+        enemy.shield -= shDmg;
+        remainingRaw = 0;
+        if (shMult <= 0.78) sfx.playShieldDeflect();
+      } else {
+        const usedRatio = enemy.shield / Math.max(0.01, shDmg);
+        remainingRaw = Math.max(0, remainingRaw * (1 - usedRatio));
+        enemy.shield = 0;
+        sfx.playShieldBreak();
+        this.state.shockwaves.push({
+          x: enemy.x,
+          y: hitY - 12,
+          r: 12,
+          maxR: 62,
+          alpha: 0.95,
+          color: "rgba(94, 238, 255,"
+        });
+      }
+    }
+
+    // 2. Hull HP damage
+    if (remainingRaw > 0) {
+      const effectiveArmor = Math.max(0, (enemy.armor || 0) * (damageType === "siege" ? 0.25 : 0.75));
+      const finalDmg = Math.max(0.5, remainingRaw * armorMult * (1 - effectiveArmor));
+      enemy.hp -= finalDmg;
+      enemy.hitFlash = 0.14;
+      if (enemy.isBoss && enemy.hp > 0) this.syncBossHud();
+    }
+
+    // 3. Audiovisual Armor-Matrix Feedback (Cracked Shield + Crunch vs Intact Steel Shield + Metallic Ricochet!)
+    const isStrong = effFeedbackMult >= 1.35;
+    const isResisted = effFeedbackMult <= 0.72;
+
+    // Skip heavy metallic armor-break clang on rapid-fire Vulcan bullets against light targets so gunfire stays smooth!
+    if (isStrong && damageType !== "kinetic") {
+      sfx.playArmorBreak();
+    } else if (isResisted && !hitActiveShield) {
+      sfx.playArmorRicochet();
+    }
+
+    const nowMs = performance.now();
+    if ((isStrong || isResisted) && nowMs - (enemy.lastArmorIconMs || 0) >= 820 && this.state.armorIcons.length < 28) {
+      enemy.lastArmorIconMs = nowMs;
+      const towerColor = sourceTower ? (TOWER_DEFS[sourceTower.type]?.color || "#ffd564") : "#ffd564";
+      this.state.armorIcons.push({
+        x: enemy.x + (Math.random() - 0.5) * 14,
+        y: hitY - (enemy.isBoss ? 68 : 42),
+        kind: isStrong ? "break" : "resist",
+        color: towerColor,
+        progress: 0
+      });
+    }
+
+    // Directional impact sparks (gold/hot shatter vs grey ricochet deflecting sideways)
+    if (this.state.hitSparks.length < 80 && (isStrong || isResisted || damageType === "kinetic")) {
+      const cnt = isStrong ? 5 : 3;
       for (let k = 0; k < cnt; k++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = (mult <= 0.70 ? 95 : 130) + Math.random() * 110;
+        const spd = (isResisted ? 115 : 135) + Math.random() * 110;
         this.state.hitSparks.push({
           x: enemy.x + (Math.random() - 0.5) * 16,
-          y: enemy.y - 18 + (Math.random() - 0.5) * 12,
+          y: hitY - 18 + (Math.random() - 0.5) * 12,
           vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 45,
+          vy: Math.sin(ang) * spd - (isResisted ? 65 : 40),
           alpha: 0.95,
-          strong: mult >= 1.25,
-          ricochet: mult <= 0.70
+          strong: isStrong,
+          ricochet: isResisted
         });
       }
     }
@@ -2040,33 +2415,22 @@ class SectorAegisGame {
               elite: newRankInfo.rank === 3,
               progress: 0
             });
-            for (let k = 0; k < 14; k++) {
-              const ang = (k / 14) * Math.PI * 2;
-              const spd = 75 + Math.random() * 70;
-              this.state.hitSparks.push({
-                x: sourceTower.x,
-                y: sourceTower.y - 24,
-                vx: Math.cos(ang) * spd,
-                vy: Math.sin(ang) * spd * 0.5 - 65,
-                alpha: 1.0,
-                strong: true,
-                ricochet: false
-              });
-            }
           }
         }
 
+        const expSize = enemy.isBoss ? 260 : enemy.type === "siege_behemoth" ? 168 : enemy.type === "swarm_bug" ? 78 : 104;
         this.state.explosions.push({
           kind: "chassis",
           x: enemy.x,
-          y: enemy.y - 24,
-          size: enemy.type === "siege_behemoth" ? 168 : 104,
+          y: hitY - 24,
+          size: expSize,
           progress: 0
         });
-        sfx.playExplosion(enemy.type === "siege_behemoth" || enemy.type === "tire_walker");
-        this.addFloatingText(enemy.x, enemy.y - 44, `+${enemy.reward}⚡`, "#ffd15c");
+        sfx.playExplosion(enemy.isBoss || enemy.type === "siege_behemoth" || enemy.type === "tire_walker");
+        this.addFloatingText(enemy.x, hitY - 44, `+${enemy.reward}⚡`, "#ffd15c");
         this.syncHud();
-        if (this.state.selectedPadId !== null) this.renderContextPanel();
+        if (enemy.isBoss) this.syncBossHud(true);
+        if (sourceTower && this.state.selectedPadId === sourceTower.padId) this.renderContextPanel();
       }
     }
   }
@@ -2080,15 +2444,39 @@ class SectorAegisGame {
     el.textContent = text;
     el.classList.add("show");
     clearTimeout(this.bannerTimer);
-    this.bannerTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    this.bannerTimer = setTimeout(() => el.classList.remove("show"), 2800);
   }
 
+  // Clean Tactical Reactor Breach Feedback (replaces awkward "-1 ЯДРО" floating text!)
   applyCoreDamage(dmg) {
     const prevHp = this.state.coreHp;
     this.state.coreHp = Math.max(0, this.state.coreHp - dmg);
     this.state.coreHitTimer = 1.0;
     sfx.playCoreHit();
     this.haptic("heavy");
+
+    // Visual reactor energy-shield ripple ring on the Command Core
+    this.state.coreShieldRipples.push({
+      x: 1705,
+      y: 825,
+      dmg,
+      critical: this.state.coreHp <= 5,
+      progress: 0
+    });
+
+    // Screen border & VFD Core Breach Badge pulse
+    if (this.stageWrap) {
+      this.stageWrap.classList.remove("core-breach");
+      void this.stageWrap.offsetWidth;
+      this.stageWrap.classList.add("core-breach");
+    }
+    const hitBadge = document.getElementById("coreHitBadge");
+    if (hitBadge) {
+      hitBadge.textContent = `-${dmg}`;
+      hitBadge.classList.remove("show");
+      void hitBadge.offsetWidth;
+      hitBadge.classList.add("show");
+    }
 
     for (let k = 0; k < 18; k++) {
       if (this.state.coreSparks.length >= 75) break;
@@ -2107,11 +2495,10 @@ class SectorAegisGame {
     }
 
     const halfHp = Math.floor(this.state.maxCoreHp * 0.5);
-    this.addFloatingText(1705, 790, `-${dmg} ЯДРО`, this.state.coreHp <= 3 ? "#ff3b4e" : "#ffaa3b");
     if (prevHp > halfHp && this.state.coreHp <= halfHp && this.state.coreHp > 3) {
-      this.showBanner("ВНИМАНИЕ: ЯДРО ПОВРЕЖДЕНО (≤50%)");
+      this.showBanner("ВНИМАНИЕ: ЦЕЛОСТНОСТЬ ЯДРА ≤ 50%");
     } else if (prevHp > 3 && this.state.coreHp <= 3 && this.state.coreHp > 0) {
-      this.showBanner("ТРЕВОГА: КРИТИЧЕСКОЕ СОСТОЯНИЕ ЯДРА!");
+      this.showBanner("ТРЕВОГА: КРИТИЧЕСКИЙ ЗАРЯД ЯДРА!");
     }
 
     this.syncHud();
@@ -2132,19 +2519,53 @@ class SectorAegisGame {
     this.closeContextPanel();
     sfx.playCoreMeltdown();
     this.showBanner("КРИТИЧЕСКАЯ ДЕСТАБИЛИЗАЦИЯ ЯДРА!");
+    this.syncHud();
+  }
+
+  syncBossHud(force = false) {
+    const nowMs = performance.now();
+    if (!force && nowMs - (this._lastBossSyncMs || 0) < 95) return;
+    this._lastBossSyncMs = nowMs;
+
+    const hud = document.getElementById("bossHud");
+    if (!hud) return;
+    let bossCount = 0;
+    let curHp = 0;
+    let maxHp = 0;
+    for (const b of this.state.enemies) {
+      if (b.isBoss) {
+        bossCount++;
+        curHp += Math.max(0, b.hp);
+        maxHp += b.maxHp;
+      }
+    }
+    if (bossCount === 0) {
+      setDomClass(hud, "visible", false);
+      return;
+    }
+    setDomClass(hud, "visible", true);
+    setDomText(document.getElementById("bossHudName"), bossCount > 1 ? `БОССЫ «КОЛОСС» ×${bossCount}` : "БОСС «КОЛОСС»");
+    setDomText(document.getElementById("bossHudHp"), `${Math.ceil(curHp)} / ${maxHp}`);
+    const fillEl = document.getElementById("bossBarFill");
+    if (fillEl) {
+      const wStr = `${Math.max(0, Math.min(100, (curHp / Math.max(1, maxHp)) * 100)).toFixed(1)}%`;
+      if (fillEl._cachedW !== wStr) {
+        fillEl._cachedW = wStr;
+        fillEl.style.width = wStr;
+      }
+    }
   }
 
   syncHud() {
     document.getElementById("valCredits").textContent = this.state.credits;
     document.getElementById("valCore").textContent = `${this.state.coreHp}/${this.state.maxCoreHp}`;
     const pillCore = document.getElementById("pillCore");
-    const halfHp = Math.floor(this.state.maxCoreHp * 0.5); // 10 of 20
+    const halfHp = Math.floor(this.state.maxCoreHp * 0.5);
     const isCritical = this.state.coreHp <= 3;
     const isWarning = !isCritical && this.state.coreHp <= halfHp;
     pillCore.classList.toggle("warning", isWarning);
     pillCore.classList.toggle("danger", isCritical);
 
-    // Update 10-segment illuminated LED integrity bar on the Core gauge
     const ledBar = document.getElementById("coreLedBar");
     if (ledBar) {
       const litCount = Math.ceil((this.state.coreHp / Math.max(1, this.state.maxCoreHp)) * 10);
@@ -2182,7 +2603,7 @@ class SectorAegisGame {
     const pauseIndTxt = document.getElementById("pauseIndicatorText");
     if (pauseInd) {
       pauseInd.classList.toggle("show", isPaused);
-      if (pauseIndTxt) pauseIndTxt.textContent = "ПАУЗА";
+      if (pauseIndTxt) pauseIndTxt.textContent = this.state.selectedPadId !== null ? "ТАКТИЧЕСКАЯ ПАУЗА" : "ПАУЗА";
     }
   }
 
@@ -2190,51 +2611,112 @@ class SectorAegisGame {
     const btnWave = document.getElementById("btnStartWave");
     const btnWaveLabel = document.getElementById("btnStartWaveLabel");
     const btnWaveFill = document.getElementById("btnStartWaveFill");
-    if (!btnWave) return;
     const canCall = this.canCallNextWave();
-    btnWave.disabled = !canCall;
-    const counting = canCall && this.state.autoWaveTimer > 0;
-    btnWave.classList.toggle("ready-pulse", canCall);
-    btnWave.classList.toggle("counting", counting);
+    const counting = canCall && this.state.autoWaveTimer > 0 && this.state.enemies.length === 0;
+    const nextNum = this.state.waveIndex + 1;
+
+    if (btnWave) {
+      if (btnWave.disabled !== !canCall) btnWave.disabled = !canCall;
+      setDomClass(btnWave, "ready-pulse", canCall);
+      setDomClass(btnWave, "counting", counting);
+    }
 
     let waveText;
     if (this.state.waveIndex === 0) {
       waveText = "START W1";
     } else if (counting) {
       const sec = Math.ceil(this.state.autoWaveTimer);
-      const bonus = Math.max(8, Math.round(this.state.autoWaveTimer * 2));
-      waveText = `W${this.state.waveIndex + 1} · ${sec}s +${bonus}⚡`;
+      const bonus = Math.max(6, Math.round(this.state.autoWaveTimer * 1.5));
+      waveText = `W${nextNum} · ${sec}s +${bonus}⚡`;
     } else if (canCall) {
-      waveText = `START W${this.state.waveIndex + 1}`;
+      waveText = `START W${nextNum}`;
     } else {
-      waveText = "ACTIVE";
+      waveText = "В БОЮ";
     }
-    if (btnWaveLabel) btnWaveLabel.textContent = waveText;
+    setDomText(btnWaveLabel, waveText);
 
-    if (btnWaveFill) {
-      const pct = counting ? Math.max(0, Math.min(100, (1 - this.state.autoWaveTimer / this.state.autoWaveDuration) * 100)) : 0;
-      btnWaveFill.style.width = `${pct.toFixed(1)}%`;
+    const pct = counting ? Math.max(0, Math.min(100, (1 - this.state.autoWaveTimer / this.state.autoWaveDuration) * 100)) : 0;
+    const pctStr = `${pct.toFixed(1)}%`;
+    if (btnWaveFill && btnWaveFill._cachedW !== pctStr) {
+      btnWaveFill._cachedW = pctStr;
+      btnWaveFill.style.width = pctStr;
+    }
+
+    // Prominent centered Big Start Wave CTA (shown between waves when build console isn't open)
+    const bigBtn = document.getElementById("btnBigStartWave");
+    if (bigBtn) {
+      const showBig =
+        canCall &&
+        this.state.enemies.length === 0 &&
+        this.state.selectedPadId === null &&
+        !this.state.gameOver &&
+        !this.state.coreMeltdown.active;
+      setDomClass(bigBtn, "hidden", !showBig);
+
+      if (showBig) {
+        const nextCfg = (!this.state.endlessMode && nextNum > WAVES.length) ? null : this.getWaveConfig(nextNum);
+        const isWarn = Boolean(nextCfg && (nextCfg.flankUnlock || nextCfg.isBoss || nextCfg.isCactus));
+        setDomClass(bigBtn, "cactus-warn", isWarn);
+
+        const bigTitle = document.getElementById("bigWaveTitle");
+        const bigSub = document.getElementById("bigWaveSub");
+        const bigFill = document.getElementById("bigWaveFill");
+
+        setDomText(
+          bigTitle,
+          nextCfg?.isBoss ? `НАЧАТЬ БОСС-ВОЛНУ ${nextNum}` : `НАЧАТЬ ВОЛНУ ${nextNum}`
+        );
+
+        let subTxt;
+        if (this.state.waveIndex === 0 && this.state.towers.length === 0) {
+          subTxt = "Сначала установите турель на площадку!";
+        } else if (nextCfg?.flankUnlock) {
+          const bonusTxt = counting ? ` • Бонус +${Math.max(6, Math.round(this.state.autoWaveTimer * 1.5))}⚡` : "";
+          subTxt = `⚠ Открывается правый обход!${bonusTxt}`;
+        } else if (counting) {
+          const sec = Math.ceil(this.state.autoWaveTimer);
+          const bonus = Math.max(6, Math.round(this.state.autoWaveTimer * 1.5));
+          subTxt = `Автостарт через ${sec}с • Ранний старт +${bonus}⚡`;
+        } else {
+          subTxt = nextCfg?.lanes?.includes(1) ? "Активны оба маршрута" : "Маршрут: Главная петля";
+        }
+        setDomText(bigSub, subTxt);
+
+        if (bigFill && bigFill._cachedW !== pctStr) {
+          bigFill._cachedW = pctStr;
+          bigFill.style.width = pctStr;
+        }
+      }
     }
   }
 
   renderNextWavePreview() {
     const strip = document.getElementById("wavePreview");
+    if (!strip) return;
     const nextNum = this.state.waveIndex + 1;
     if (!this.state.endlessMode && nextNum > WAVES.length) {
-      strip.innerHTML = `<span style="color:#7dffbe;font-weight:700;">Финальная волна на карте! Удержите Ядро!</span>`;
+      strip.innerHTML = `<span style="color:#7dffbe;font-weight:800;">ФИНАЛЬНАЯ ВОЛНА ${WAVES.length}: УДЕРЖИТЕ ЯДРО!</span>`;
       return;
     }
     const cfg = this.getWaveConfig(nextNum);
     const counts = {};
     for (const g of cfg.groups) counts[g.type] = (counts[g.type] || 0) + g.count;
+
+    const flankBadge = cfg.flankUnlock
+      ? `<span class="wave-flank-tag">⚠ ПРАВЫЙ ОБХОД</span>`
+      : cfg.lanes?.includes(1)
+        ? `<span class="wave-flank-tag">2 ПУТИ</span>`
+        : "";
+
     const tags = Object.entries(counts)
       .map(([type, cnt]) => {
         const ed = ENEMY_DEFS[type];
-        const arm = ARMOR_TYPES[ed.armorType]?.short || "";
-        return `<span class="wave-enemy-tag">${ed.name} <em class="armor-tag">[${arm}]</em> × ${cnt}</span>`;
+        if (!ed) return "";
+        const extraCls = ed.isBoss ? "boss-tag" : ed.flying ? "air-tag" : "";
+        return `<span class="wave-enemy-tag ${extraCls}">${ed.name} ×${cnt}</span>`;
       })
       .join("");
-    strip.innerHTML = `<span style="color:#8ba0bd;font-weight:700;">СЛЕД. ВОЛНА ${nextNum}:</span> ${tags}`;
+    strip.innerHTML = `<span style="color:#8ba0bd;font-weight:800;">ВОЛНА ${nextNum}:</span> ${flankBadge} ${tags}`;
   }
 
   onVictory() {
@@ -2242,9 +2724,10 @@ class SectorAegisGame {
     const modal = document.getElementById("gameModal");
     document.getElementById("modalTitle").textContent = "СЕКТОР ЭГИДА ЗАЩИЩЁН!";
     document.getElementById("modalTitle").style.color = "#2effb2";
-    document.getElementById("modalDesc").textContent = `Все ${WAVES.length} волн отбиты! Заряд ядра: ${this.state.coreHp} / ${this.state.maxCoreHp}.`;
+    document.getElementById("modalDesc").textContent = `Все ${WAVES.length} волн полностью отбиты! Заряд ядра: ${this.state.coreHp} / ${this.state.maxCoreHp}.`;
     document.getElementById("btnModalEndless").style.display = "inline-flex";
     modal.classList.add("visible");
+    this.syncHud();
   }
 
   onDefeat() {
@@ -2252,9 +2735,11 @@ class SectorAegisGame {
     const modal = document.getElementById("gameModal");
     document.getElementById("modalTitle").textContent = "ЯДРО РЕАКТОРА УНИЧТОЖЕНО";
     document.getElementById("modalTitle").style.color = "#ff4d60";
-    document.getElementById("modalDesc").textContent = `Оборона прорвана на волне ${this.state.waveIndex}.`;
+    const totalLabel = this.state.endlessMode ? "" : ` из ${WAVES.length}`;
+    document.getElementById("modalDesc").textContent = `Отбито волн: ${this.state.wavesCleared}${totalLabel} (прорыв обороны на волне ${this.state.waveIndex}).`;
     document.getElementById("btnModalEndless").style.display = "none";
     modal.classList.add("visible");
+    this.syncHud();
   }
 
   hideModal() {

@@ -1,5 +1,5 @@
 // ============================================================================
-// SECTOR AEGIS — Studio Web Audio Engine (Gamemaster Audio MP3 Bank + Master Compressor)
+// SECTOR AEGIS — Studio Web Audio Engine (MP3 Bank + Procedural Armor Matrix SFX)
 // ============================================================================
 
 const SFX_FILES = {
@@ -27,19 +27,54 @@ const SFX_FILES = {
   tesla_zap_a: "assets/audio/tesla_zap_a.mp3",
   tesla_zap_b: "assets/audio/tesla_zap_b.mp3",
   gauss_shot_a: "assets/audio/gauss_shot_a.mp3",
-  gauss_shot_b: "assets/audio/gauss_shot_b.mp3"
+  gauss_shot_b: "assets/audio/gauss_shot_b.mp3",
+  armor_ricochet_a: "assets/audio/armor_ricochet_a.mp3",
+  armor_ricochet_b: "assets/audio/armor_ricochet_b.mp3",
+  armor_break_a: "assets/audio/armor_break_a.mp3",
+  armor_break_b: "assets/audio/armor_break_b.mp3",
+  shield_deflect: "assets/audio/shield_deflect.mp3",
+  shield_break: "assets/audio/shield_break.mp3"
 };
+
+const VOL_STORAGE_KEY = "aegis_master_volume";
+const MUTE_STORAGE_KEY = "aegis_master_muted";
 
 class SoundEngine {
   constructor() {
     this.ctx = null;
+    this.sfxBus = null;
     this.master = null;
+    this.noiseBuf = null;
     this.buffers = new Map();
     this.loading = false;
-    this.muted = false;
+    this.volume = this.loadSavedVolume();
+    this.muted = this.loadSavedMute();
     this.lastPlayed = new Map();
     this.ambientSrc = null;
     this.ambientGain = null;
+  }
+
+  loadSavedVolume() {
+    try {
+      const raw = localStorage.getItem(VOL_STORAGE_KEY);
+      if (raw !== null) {
+        const v = Number(raw);
+        if (Number.isFinite(v)) return Math.max(0, Math.min(1, v));
+      }
+    } catch (_) {}
+    return 0.8;
+  }
+
+  loadSavedMute() {
+    try {
+      return localStorage.getItem(MUTE_STORAGE_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  effectiveGain() {
+    return this.muted ? 0 : this.volume * 0.9;
   }
 
   ensure() {
@@ -47,6 +82,13 @@ class SoundEngine {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
       this.ctx = new AC();
+
+      // Master output gain (controlled by volume slider & mute toggle)
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.effectiveGain();
+      this.master.connect(this.ctx.destination);
+
+      // Combat SFX bus goes through compressor; ambient bypasses compressor so quiet pauses never pump bass hum!
       const comp = this.ctx.createDynamicsCompressor();
       comp.threshold.value = -14;
       comp.knee.value = 18;
@@ -54,11 +96,19 @@ class SoundEngine {
       comp.attack.value = 0.004;
       comp.release.value = 0.16;
 
-      this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.85;
-      this.master.connect(comp);
-      comp.connect(this.ctx.destination);
+      this.sfxBus = this.ctx.createGain();
+      this.sfxBus.gain.value = 1.0;
+      this.sfxBus.connect(comp);
+      comp.connect(this.master);
 
+      // Gentle ear-comfort filter bus for rapid hit/armor feedback cues (tames harsh 3.5-7kHz metallic spikes)
+      this.hitFeedbackFilter = this.ctx.createBiquadFilter();
+      this.hitFeedbackFilter.type = "lowpass";
+      this.hitFeedbackFilter.frequency.value = 2850;
+      this.hitFeedbackFilter.Q.value = 0.6;
+      this.hitFeedbackFilter.connect(this.sfxBus);
+
+      this.noiseBuf = this.createNoiseBuffer(0.25);
       this.preloadAll();
     }
     if (this.ctx.state === "suspended") {
@@ -66,6 +116,17 @@ class SoundEngine {
     }
     this.tryStartAmbient();
     return true;
+  }
+
+  createNoiseBuffer(seconds = 0.25) {
+    if (!this.ctx) return null;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * seconds));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buf;
   }
 
   async preloadAll() {
@@ -86,16 +147,36 @@ class SoundEngine {
   }
 
   tryStartAmbient() {
-    if (!this.ctx || !this.master || this.ambientSrc || this.muted) return;
+    if (!this.ctx || !this.master || this.ambientSrc || this.muted || this.volume <= 0.005) return;
     const buf = this.buffers.get("ambient_hum");
     if (!buf) return;
     try {
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
       src.loop = true;
+      // Trim MP3 encoder edge padding so loop seam never thumps every 3.5s
+      if (buf.duration > 0.4) {
+        src.loopStart = 0.04;
+        src.loopEnd = buf.duration - 0.04;
+      }
+
+      // Cut only sub-85Hz speaker rumble while keeping the warm 90-900Hz sci-fi reactor hum audible!
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 85;
+      hp.Q.value = 0.65;
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 950;
+      lp.Q.value = 0.7;
+
       const g = this.ctx.createGain();
-      g.gain.value = 0.08;
-      src.connect(g);
+      g.gain.value = 0.075; // Clearly audible atmospheric hum, bypassing compressor so it never pumps!
+
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(g);
       g.connect(this.master);
       src.start(0);
       this.ambientSrc = src;
@@ -103,25 +184,68 @@ class SoundEngine {
     } catch (_) {}
   }
 
+  applyMasterGain() {
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.effectiveGain(), this.ctx.currentTime, 0.025);
+    }
+    if (!this.muted && this.volume > 0.005) {
+      this.tryStartAmbient();
+    }
+  }
+
+  setVolume(vol01) {
+    this.volume = Math.max(0, Math.min(1, Number(vol01) || 0));
+    if (this.volume > 0.005 && this.muted) {
+      this.muted = false;
+    } else if (this.volume <= 0.005) {
+      this.muted = true;
+    }
+    try {
+      localStorage.setItem(VOL_STORAGE_KEY, this.volume.toFixed(2));
+      localStorage.setItem(MUTE_STORAGE_KEY, this.muted ? "1" : "0");
+    } catch (_) {}
+    this.ensure();
+    this.applyMasterGain();
+    return this.volume;
+  }
+
+  getVolume() {
+    return this.volume;
+  }
+
+  isMuted() {
+    return this.muted || this.volume <= 0.005;
+  }
+
   toggleMute() {
     this.muted = !this.muted;
-    if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.03);
+    if (!this.muted && this.volume <= 0.02) {
+      this.volume = 0.65;
+      try {
+        localStorage.setItem(VOL_STORAGE_KEY, this.volume.toFixed(2));
+      } catch (_) {}
     }
-    if (!this.muted) this.tryStartAmbient();
+    try {
+      localStorage.setItem(MUTE_STORAGE_KEY, this.muted ? "1" : "0");
+    } catch (_) {}
+    this.applyMasterGain();
     return this.muted;
   }
 
-  playBuffer(key, { volume = 0.5, pitchJitter = 0.06, minGapMs = 35, rate = 1.0 } = {}) {
-    if (this.muted || !this.ensure()) return;
+  canTrigger(tag, minGapMs = 35) {
+    if (minGapMs <= 0) return true;
     const nowMs = performance.now();
-    if (minGapMs > 0) {
-      const prev = this.lastPlayed.get(key) || 0;
-      if (nowMs - prev < minGapMs) return;
-      this.lastPlayed.set(key, nowMs);
-    }
+    const prev = this.lastPlayed.get(tag) || 0;
+    if (nowMs - prev < minGapMs) return false;
+    this.lastPlayed.set(tag, nowMs);
+    return true;
+  }
+
+  playBuffer(key, { volume = 0.5, pitchJitter = 0.06, minGapMs = 35, rate = 1.0, softFilter = false } = {}) {
+    if (this.isMuted() || !this.ensure()) return;
+    if (!this.canTrigger(key, minGapMs)) return;
     const buf = this.buffers.get(key);
-    if (!buf || !this.ctx || !this.master) return;
+    if (!buf || !this.ctx || !this.sfxBus) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const jitter = pitchJitter > 0 ? 1 + (Math.random() * 2 - 1) * pitchJitter : 1;
@@ -130,12 +254,37 @@ class SoundEngine {
     const g = this.ctx.createGain();
     g.gain.value = volume;
     src.connect(g);
-    g.connect(this.master);
+    g.connect(softFilter && this.hitFeedbackFilter ? this.hitFeedbackFilter : this.sfxBus);
     src.start(0);
   }
 
-  playPlasma(level = 1) {
-    if (level >= 2) {
+  // Subtle metallic bullet ricochet cue (softened & throttled so rapid Vulcan fire never grates on ears!)
+  playArmorRicochet() {
+    if (!this.canTrigger("armor_ricochet_gate", 360)) return;
+    const k = Math.random() < 0.5 ? "armor_ricochet_a" : "armor_ricochet_b";
+    this.playBuffer(k, { volume: 0.14, pitchJitter: 0.06, minGapMs: 0, rate: 0.96, softFilter: true });
+  }
+
+  // Warm heavy armor-piercing thud for heavy counter-hits (never spammed by rapid machine guns!)
+  playArmorBreak() {
+    if (!this.canTrigger("armor_break_gate", 560)) return;
+    const k = Math.random() < 0.5 ? "armor_break_a" : "armor_break_b";
+    this.playBuffer(k, { volume: 0.15, pitchJitter: 0.05, minGapMs: 0, rate: 0.90, softFilter: true });
+  }
+
+  // Subtle Sci-Fi Energy Shield deflect cue
+  playShieldDeflect() {
+    if (!this.canTrigger("shield_deflect_gate", 340)) return;
+    this.playBuffer("shield_deflect", { volume: 0.16, pitchJitter: 0.06, minGapMs: 0, softFilter: true });
+  }
+
+  // Holographic forcefield collapse for Shield Mech
+  playShieldBreak() {
+    this.playBuffer("shield_break", { volume: 0.34, pitchJitter: 0.04, minGapMs: 180 });
+  }
+
+  playPlasma(visualTier = 1) {
+    if (visualTier >= 2) {
       const k = Math.random() < 0.5 ? "plasma_lv2_a" : "plasma_lv2_b";
       this.playBuffer(k, { volume: 0.34, pitchJitter: 0.06, minGapMs: 55 });
     } else {
@@ -193,9 +342,15 @@ class SoundEngine {
     this.playBuffer("core_alarm", { volume: 0.62, pitchJitter: 0.0, minGapMs: 200 });
   }
 
-  playVulcan(level = 1) {
+  playVulcan(visualTier = 1) {
     const k = Math.random() < 0.5 ? "vulcan_a" : "vulcan_b";
-    this.playBuffer(k, { volume: level >= 2 ? 0.24 : 0.20, pitchJitter: 0.12, minGapMs: 52, rate: level >= 2 ? 1.15 : 1.05 });
+    this.playBuffer(k, {
+      volume: visualTier >= 2 ? 0.18 : 0.16,
+      pitchJitter: 0.05,
+      minGapMs: 78,
+      rate: visualTier >= 2 ? 1.03 : 0.97,
+      softFilter: true
+    });
   }
 
   playTeslaCharge() {

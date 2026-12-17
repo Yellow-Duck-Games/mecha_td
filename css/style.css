@@ -1,6 +1,6 @@
 /* ============================================================================
-   SECTOR AEGIS — Broadcast Tape-Deck Instrument Console (Sony SVO-5800 Inspired)
-   Docked cleanly at the BOTTOM, monochrome engraved icons, explicit PAUSE cue!
+   SECTOR AEGIS — Broadcast Tape-Deck Instrument Console (Telegram Portrait-First)
+   Centered large turret dock, prominent Start Wave CTA, volume slider & Boss HUD
    ============================================================================ */
 
 * {
@@ -64,6 +64,21 @@ html, body {
   z-index: 11;
 }
 
+#stage-wrap.core-breach::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 48px rgba(255, 58, 76, 0.55);
+  z-index: 11;
+  animation: breachPulse 0.45s ease-out forwards;
+}
+
+@keyframes breachPulse {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 canvas#gameCanvas {
   position: absolute;
   top: 0;
@@ -82,11 +97,9 @@ canvas#gameCanvas.dragging {
 }
 
 /* ============================================================================
-   SUBTLE CRT PHOSPHOR / APERTURE GRILLE / SCANLINES (Sony PVM / Trinitron Feel)
+   SUBTLE CRT PHOSPHOR / APERTURE GRILLE / SCANLINES
    ============================================================================ */
-#stage-wrap.crt-on canvas#gameCanvas {
-  filter: contrast(1.03) saturate(1.04) brightness(1.01);
-}
+/* Zero CSS filter on 1920x1080 canvas: avoids full-frame offscreen GPU shader pass every frame! */
 
 .crt-overlay {
   position: absolute;
@@ -95,7 +108,6 @@ canvas#gameCanvas.dragging {
   z-index: 9;
   opacity: 0;
   transition: opacity 0.22s ease;
-  /* Subtle, barely-there Sony PVM phosphor feel without obstructing detail */
   background-image:
     repeating-linear-gradient(
       180deg,
@@ -126,37 +138,38 @@ canvas#gameCanvas.dragging {
   opacity: 1;
 }
 
-/* Soft slow phosphor refresh shimmer bar (barely perceptible, adds living CRT feel) */
 .crt-overlay::after {
   content: "";
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 180px;
+  pointer-events: none;
+  will-change: transform;
   background: linear-gradient(
     180deg,
     transparent 0%,
     rgba(160, 235, 255, 0.028) 50%,
     transparent 100%
   );
-  background-size: 100% 180px;
-  background-repeat: no-repeat;
   animation: crtScanSweep 9s linear infinite;
 }
 
-/* Avoid expensive per-frame CSS filter & animated scanline compositing on iOS/Android GPUs */
 @media (pointer: coarse) {
   #stage-wrap.crt-on canvas#gameCanvas { filter: none; }
   .crt-overlay::after { display: none; }
 }
 
 @keyframes crtScanSweep {
-  0% { background-position: 0 -180px; }
-  100% { background-position: 0 calc(100% + 180px); }
+  0% { transform: translate3d(0, -180px, 0); }
+  100% { transform: translate3d(0, 1080px, 0); }
 }
 
-/* EXPLICIT PAUSE STATUS BADGE (Always visible when manual or tactical pause is active!) */
+/* EXPLICIT PAUSE STATUS BADGE */
 .pause-indicator {
   position: absolute;
-  top: max(10px, env(safe-area-inset-top));
+  top: 44px;
   left: 50%;
   transform: translateX(-50%) translateY(-10px);
   display: inline-flex;
@@ -200,7 +213,165 @@ canvas#gameCanvas.dragging {
 }
 
 /* ============================================================================
-   BOTTOM BROADCAST DECK BAR (Sony SVO-5800 Inspired, ~48px, Monochrome Icons)
+   PROMINENT BIG 'START WAVE' TACTICAL CTA BUTTON (Centered above deck!)
+   ============================================================================ */
+.big-wave-btn {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 248px;
+  max-width: calc(100% - 24px);
+  padding: 9px 24px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(160, 255, 220, 0.34) 0%, transparent 68%),
+    linear-gradient(180deg, #2b8f6c 0%, #175c44 54%, #0d3829 100%);
+  border-top: 2px solid #8bffd5;
+  border-left: 2px solid #35ba8b;
+  border-right: 2px solid #0b2d21;
+  border-bottom: 4px solid #061b14;
+  color: #effff8;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.82),
+    0 0 16px rgba(46, 255, 178, 0.36),
+    inset 0 1px 0 rgba(205, 255, 235, 0.4);
+  z-index: 18;
+  will-change: transform, opacity;
+  transition: transform 0.14s ease, opacity 0.18s ease;
+}
+
+.big-wave-btn.cactus-warn {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 210, 130, 0.34) 0%, transparent 68%),
+    linear-gradient(180deg, #9c5b1e 0%, #66360d 54%, #3d1e06 100%);
+  border-top-color: #ffd079;
+  border-left-color: #d4822a;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.82),
+    0 0 18px rgba(255, 165, 52, 0.42);
+}
+
+.big-wave-btn:hover {
+  filter: brightness(1.1);
+}
+.big-wave-btn:active {
+  transform: translateX(-50%) translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.big-wave-btn.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(14px) scale(0.96);
+}
+
+@keyframes bigWavePulse {
+  from { box-shadow: 0 8px 22px rgba(0, 0, 0, 0.8), 0 0 10px rgba(46, 255, 178, 0.25); }
+  to { box-shadow: 0 8px 26px rgba(0, 0, 0, 0.86), 0 0 24px rgba(46, 255, 178, 0.58); }
+}
+
+.big-wave-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  width: 0%;
+  background: linear-gradient(90deg, #48f5b8, #ffd564);
+  box-shadow: 0 0 8px rgba(72, 245, 184, 0.9);
+  pointer-events: none;
+}
+
+.big-wave-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+}
+
+.big-wave-ico {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+}
+
+.big-wave-sub {
+  font-family: "SF Mono", "Menlo", "Consolas", monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #c7f7e4;
+  opacity: 0.92;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.big-wave-btn.cactus-warn .big-wave-sub {
+  color: #ffe2ab;
+}
+
+/* ============================================================================
+   BOSS HEALTH BAR HUD
+   ============================================================================ */
+.boss-hud {
+  position: absolute;
+  top: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(380px, calc(100% - 24px));
+  padding: 6px 12px 8px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(42, 16, 22, 0.94) 0%, rgba(20, 8, 12, 0.96) 100%);
+  border: 1px solid rgba(255, 88, 104, 0.72);
+  border-top-width: 2px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.8);
+  z-index: 13;
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+.boss-hud.visible { display: flex; }
+.boss-hud-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+  color: #ffccd2;
+}
+.boss-hud-hp {
+  font-family: "SF Mono", "Menlo", monospace;
+  color: #ff7a8a;
+}
+.boss-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 3px;
+  background: #120609;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.boss-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff334b, #ff8f4d);
+  box-shadow: 0 0 8px rgba(255, 65, 85, 0.8);
+  transition: width 0.12s linear;
+}
+
+/* ============================================================================
+   BOTTOM BROADCAST DECK BAR (Sony SVO-5800 Inspired)
    ============================================================================ */
 .deck-bar {
   flex-shrink: 0;
@@ -253,6 +424,7 @@ canvas#gameCanvas.dragging {
 }
 
 .vfd-cell {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -297,6 +469,28 @@ canvas#gameCanvas.dragging {
   transition: color 0.2s, text-shadow 0.2s;
 }
 
+.core-hit-badge {
+  display: none;
+  margin-left: 3px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(255, 48, 72, 0.28);
+  border: 1px solid rgba(255, 88, 108, 0.8);
+  color: #ff8595;
+  font-size: 10px;
+  font-weight: 900;
+  text-shadow: 0 0 6px rgba(255, 50, 70, 0.8);
+}
+.core-hit-badge.show {
+  display: inline-block;
+  animation: hitBadgePop 0.9s ease-out forwards;
+}
+@keyframes hitBadgePop {
+  0% { transform: scale(1.22); opacity: 1; }
+  75% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.95); opacity: 0; }
+}
+
 .vfd-beacon {
   width: 6px;
   height: 6px;
@@ -335,7 +529,6 @@ canvas#gameCanvas.dragging {
 .vfd-core.danger .vfd-beacon { background: #ff3648; box-shadow: 0 0 8px #ff3648; }
 .vfd-core.danger .core-led-bar i.lit { background: #ff4558; box-shadow: 0 0 5px rgba(255, 65, 85, 0.9); }
 
-/* VFD PAUSE status segment (dim when running, glowing amber when paused!) */
 .vfd-pause-flag {
   font-size: 10px;
   letter-spacing: 0.9px;
@@ -354,7 +547,7 @@ canvas#gameCanvas.dragging {
 }
 
 /* ============================================================================
-   BROADCAST MONOCHROME TRANSPORT CLUSTER (Sony SVO-5800 Silkscreen + Keys)
+   BROADCAST MONOCHROME TRANSPORT CLUSTER & VOLUME POPOVER
    ============================================================================ */
 .transport-cluster {
   display: inline-flex;
@@ -363,13 +556,13 @@ canvas#gameCanvas.dragging {
 }
 
 .key-col {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
 }
 
-/* Tiny technical silkscreen legends printed on the deck faceplate above each key */
 .silk-lbl {
   font-family: "SF Mono", "Menlo", "Consolas", ui-monospace, monospace;
   font-size: 8.5px;
@@ -394,7 +587,6 @@ canvas#gameCanvas.dragging {
   border-radius: 3px;
   cursor: pointer;
   text-decoration: none;
-  /* Strict neutral matte anodized steel key — no gaudy colors! */
   background:
     linear-gradient(
       180deg,
@@ -421,7 +613,6 @@ canvas#gameCanvas.dragging {
   color: #f2f7ff;
 }
 
-/* Mechanical latch-in depress state */
 .deck-key:active:not(:disabled),
 .deck-key.active {
   transform: translateY(2px);
@@ -451,13 +642,8 @@ canvas#gameCanvas.dragging {
 .key-play.ready-pulse:not(:disabled) {
   box-shadow:
     0 2px 6px rgba(0, 0, 0, 0.8),
-    0 0 12px rgba(46, 255, 178, 0.38),
+    0 0 12px rgba(46, 255, 178, 0.42),
     inset 0 1px 0 rgba(190, 255, 230, 0.35);
-  animation: playReadyPulse 1.35s ease-in-out infinite alternate;
-}
-@keyframes playReadyPulse {
-  from { box-shadow: 0 2px 5px rgba(0, 0, 0, 0.8), 0 0 6px rgba(46, 255, 178, 0.22); }
-  to { box-shadow: 0 2px 7px rgba(0, 0, 0, 0.85), 0 0 16px rgba(46, 255, 178, 0.58); }
 }
 .silk-play {
   color: #79ffce;
@@ -475,7 +661,6 @@ canvas#gameCanvas.dragging {
   transition: width 0.12s linear;
 }
 
-/* Slim recessed LED slit on top of each key */
 .key-led {
   position: absolute;
   top: 2.5px;
@@ -495,7 +680,6 @@ canvas#gameCanvas.dragging {
   filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.85));
 }
 
-/* Subtle restrained status LEDs only — keys stay strict monochrome metal! */
 .key-play:not(:disabled) .key-led {
   background: #48f5b8;
   box-shadow: 0 0 5px rgba(72, 245, 184, 0.8);
@@ -524,12 +708,63 @@ canvas#gameCanvas.dragging {
 .key-audio:not(.on) .audio-on-ico { display: none; }
 .key-audio:not(.on) { color: #7f8fa6; }
 
+/* AUDIO VOLUME SLIDER POPOVER */
+.audio-popover,
+.metal-plate.audio-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: -36px;
+  width: 218px;
+  padding: 9px 11px;
+  z-index: 35;
+  display: none;
+}
+.audio-popover.visible {
+  display: block;
+}
+.audio-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.audio-mute-pill {
+  padding: 4px 7px;
+  min-width: 44px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #27785c 0%, #154938 100%);
+  border: 1px solid #59f0bc;
+  color: #e4fff6;
+  font-family: "SF Mono", "Menlo", monospace;
+  font-size: 10px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.audio-mute-pill.muted {
+  background: linear-gradient(180deg, #5c2730 0%, #3a161c 100%);
+  border-color: #ff6e7f;
+  color: #ffd6db;
+}
+.vol-slider {
+  flex: 1;
+  accent-color: #48f5b8;
+  height: 6px;
+  cursor: pointer;
+}
+.audio-vol-val {
+  min-width: 34px;
+  text-align: right;
+  font-family: "SF Mono", "Menlo", monospace;
+  font-size: 11px;
+  font-weight: 800;
+  color: #d6e4f7;
+}
+
 /* ============================================================================
-   WAVE ANNOUNCEMENT BANNER & NEXT WAVE PLATE
+   WAVE ANNOUNCEMENT BANNER & NEXT WAVE PLATE (Visible on Portrait too!)
    ============================================================================ */
 .wave-banner {
   position: absolute;
-  top: 44px;
+  top: 52px;
   left: 50%;
   transform: translateX(-50%) translateY(-16px);
   background: linear-gradient(180deg, #2b3544 0%, #171e29 100%);
@@ -548,9 +783,9 @@ canvas#gameCanvas.dragging {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.28s ease, transform 0.28s ease;
-  z-index: 12;
+  z-index: 15;
   text-align: center;
-  max-width: 90%;
+  max-width: 92%;
 }
 .wave-banner.show {
   opacity: 1;
@@ -559,32 +794,53 @@ canvas#gameCanvas.dragging {
 
 .wave-preview {
   position: absolute;
-  top: 10px;
-  left: 12px;
-  background: linear-gradient(180deg, rgba(40, 48, 60, 0.9) 0%, rgba(22, 28, 37, 0.92) 100%);
+  top: 8px;
+  left: 10px;
+  max-width: calc(100% - 20px);
+  background: linear-gradient(180deg, rgba(34, 42, 54, 0.92) 0%, rgba(18, 23, 32, 0.94) 100%);
   border-top: 1px solid #536175;
   border-left: 1px solid #404c5e;
   border-right: 1px solid #10151c;
   border-bottom: 2px solid #0a0e14;
-  border-radius: 4px;
+  border-radius: 5px;
   padding: 4px 9px;
   font-size: 10.5px;
   color: #b4c6de;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
-  z-index: 10;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+  z-index: 12;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
 }
 
 .wave-enemy-tag {
-  background: #141a24;
-  border: 1px solid #4a596e;
-  padding: 1px 6px;
+  background: #131923;
+  border: 1px solid #47566b;
+  padding: 1.5px 6px;
   border-radius: 3px;
   font-weight: 800;
-  color: #d6e4f7;
+  color: #dfecfc;
+  white-space: nowrap;
+}
+.wave-enemy-tag.air-tag {
+  border-color: #4cc9ff;
+  color: #b8eeff;
+}
+.wave-enemy-tag.boss-tag {
+  border-color: #ff6274;
+  background: #291017;
+  color: #ffc8cf;
+}
+.wave-flank-tag {
+  background: rgba(255, 148, 42, 0.18);
+  border: 1px solid rgba(255, 165, 58, 0.75);
+  color: #ffd089;
+  padding: 1.5px 6px;
+  border-radius: 3px;
+  font-weight: 900;
+  font-size: 10px;
+  white-space: nowrap;
 }
 .armor-tag {
   font-style: normal;
@@ -594,7 +850,7 @@ canvas#gameCanvas.dragging {
 }
 
 /* ============================================================================
-   METAL PLATE & GUNNER CONTEXT PANEL (Docked cleanly above bottom deck!)
+   CENTERED METAL PLATE & LARGE TURRET SELECTION / UPGRADE CONSOLE
    ============================================================================ */
 .metal-plate {
   position: relative;
@@ -610,38 +866,38 @@ canvas#gameCanvas.dragging {
   border-left: 2px solid #495668;
   border-right: 2px solid #10151d;
   border-bottom: 3px solid #090c12;
-  border-radius: 6px;
+  border-radius: 8px;
   box-shadow:
-    0 12px 30px rgba(0, 0, 0, 0.85),
+    0 14px 36px rgba(0, 0, 0, 0.88),
     inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .context-panel {
   position: absolute;
   bottom: calc(56px + env(safe-area-inset-bottom));
-  right: max(12px, env(safe-area-inset-right));
-  width: 340px;
-  max-width: calc(100% - 20px);
-  padding: 11px 13px 13px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: min(430px, calc(100% - 16px));
+  padding: 12px 14px 14px;
   z-index: 25;
   display: none;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 .context-panel.visible { display: flex; }
 
-/* Compact 4-Slot Broadcast Build Cartridge Bar */
+/* Wide Centered 4-Slot Turret Selection Dock */
 .context-panel.build-mode {
-  width: 444px;
-  max-width: calc(100% - 16px);
-  padding: 10px 11px 11px;
-  gap: 8px;
+  width: min(568px, calc(100% - 14px));
+  padding: 12px 13px 13px;
+  gap: 10px;
 }
 
 .build-strip {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  gap: 8px;
 }
 
 .build-slot {
@@ -649,98 +905,163 @@ canvas#gameCanvas.dragging {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 6px 4px 7px;
-  border-radius: 5px;
+  gap: 4px;
+  padding: 9px 6px 9px;
+  border-radius: 6px;
   cursor: pointer;
-  background: linear-gradient(180deg, #323c4b 0%, #1d2430 55%, #151a23 100%);
+  background: linear-gradient(180deg, #323c4b 0%, #1d2430 55%, #141922 100%);
   border-top: 2px solid #5d6e85;
   border-left: 1px solid #465468;
   border-right: 1px solid #10151d;
   border-bottom: 3px solid #090c12;
   color: #dce8f8;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  transition: transform 0.07s ease, border-color 0.12s ease, filter 0.12s ease;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 0.08s ease, border-color 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
 }
-.build-slot:hover:not(:disabled):not(.locked) {
-  filter: brightness(1.13);
-  border-top-color: #79ffce;
+.build-slot:hover:not(:disabled) {
+  filter: brightness(1.12);
+  border-top-color: #8be8ff;
 }
-.build-slot:active:not(:disabled):not(.locked) {
-  transform: translateY(2px);
-  border-bottom-width: 1px;
+.build-slot:active:not(:disabled) {
+  transform: translateY(1px);
 }
 .build-slot.armed {
-  border-top-color: #52ffc3;
-  box-shadow: 0 0 12px rgba(46, 255, 178, 0.35), inset 0 1px 0 rgba(180, 255, 225, 0.25);
+  transform: translateY(-2px);
+  border-top-color: var(--slot-color, #52ffc3);
+  border-left-color: var(--slot-color, #52ffc3);
+  border-right-color: var(--slot-color, #52ffc3);
+  background: linear-gradient(180deg, #3b495c 0%, #232d3d 55%, #17202c 100%);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.78),
+    0 0 14px rgba(82, 255, 195, 0.28),
+    inset 0 1px 0 rgba(220, 255, 240, 0.28);
 }
-.build-slot.locked { opacity: 0.5; }
-.build-slot.soon { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.4); }
+.build-slot.unaffordable .slot-cost {
+  color: #ff7c8c;
+  border-color: rgba(255, 92, 110, 0.5);
+}
 
 .slot-key {
   position: absolute;
-  top: 3px;
-  left: 4px;
+  top: 4px;
+  left: 5px;
   font-family: "SF Mono", "Menlo", monospace;
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 800;
-  color: #8296b0;
+  color: #8ea3be;
 }
 
 .slot-thumb {
-  width: 50px;
-  height: 50px;
+  width: 72px;
+  height: 72px;
   object-fit: contain;
-  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.75));
+  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.82));
+  transition: transform 0.12s ease;
 }
-
-.slot-thumb-placeholder {
-  width: 50px;
-  height: 50px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 22px;
-  color: #6b7d96;
-  border-radius: 5px;
-  background: rgba(8, 12, 18, 0.55);
-  border: 1px dashed #394659;
+.build-slot.armed .slot-thumb {
+  transform: scale(1.07);
 }
 
 .slot-name {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 900;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.25px;
+}
+
+.slot-role {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #c2d4ea;
+  white-space: nowrap;
 }
 
 .slot-eff {
-  font-size: 9px;
-  font-weight: 700;
-  color: #9bb1cc;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #93ecc4;
   white-space: nowrap;
 }
 
 .slot-cost {
-  margin-top: 1px;
-  padding: 1px 7px;
-  border-radius: 3px;
+  margin-top: 2px;
+  padding: 2px 9px;
+  border-radius: 4px;
   background: #080d14;
-  border: 1px solid #2e394a;
+  border: 1px solid #323f52;
   font-family: "SF Mono", "Menlo", monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 900;
   color: #ffd764;
 }
-.build-slot.soon .slot-cost { color: #7e8fa6; }
 
-.build-hint {
+/* Confirmation & Selected Phantom Info Strip */
+.build-confirm-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(7, 11, 17, 0.82);
+  border: 1px solid #283446;
+}
+
+.build-info-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.build-info-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #eef6ff;
+}
+.build-info-desc {
   font-size: 10.5px;
-  color: #9cb2cc;
-  line-height: 1.3;
-  padding: 5px 8px;
-  border-radius: 4px;
-  background: rgba(7, 11, 17, 0.75);
-  border: 1px solid #242e3d;
+  color: #a9bed8;
+  line-height: 1.32;
+}
+.build-info-stats {
+  font-family: "SF Mono", "Menlo", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #7ee8ff;
+}
+
+.btn-confirm-build {
+  flex-shrink: 0;
+  min-width: 158px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #2b8f6c 0%, #175c44 55%, #0d3829 100%);
+  border-top: 2px solid #82ffd2;
+  border-left: 1px solid #32bf8e;
+  border-right: 1px solid #0b261d;
+  border-bottom: 3px solid #061712;
+  color: #effff8;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.7), 0 0 12px rgba(46, 255, 178, 0.25);
+  transition: transform 0.07s ease, filter 0.1s ease;
+}
+.btn-confirm-build:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.btn-confirm-build:active:not(:disabled) {
+  transform: translateY(2px);
+}
+.btn-confirm-build:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
+  box-shadow: none;
 }
 
 .panel-header {
@@ -754,7 +1075,7 @@ canvas#gameCanvas.dragging {
 }
 
 .panel-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 900;
   letter-spacing: 0.7px;
   text-transform: uppercase;
@@ -763,8 +1084,8 @@ canvas#gameCanvas.dragging {
 }
 
 .close-btn {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   border-radius: 4px;
   background: linear-gradient(180deg, #4a5568 0%, #2b3340 100%);
@@ -782,41 +1103,39 @@ canvas#gameCanvas.dragging {
 }
 .close-btn:active { transform: translateY(1px); }
 
-.build-card {
-  background: linear-gradient(180deg, #2d3746 0%, #1b222c 100%);
-  border-top: 2px solid #53637a;
-  border-left: 2px solid #404d60;
-  border-right: 2px solid #10151d;
-  border-bottom: 3px solid #0a0e14;
-  border-radius: 6px;
-  padding: 10px 11px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  cursor: pointer;
-  transition: transform 0.08s ease, filter 0.12s ease;
+/* 6-Level Pip Progress Indicator in Tower Upgrade Console (3 MK-I + 3 MK-II) */
+.level-pips {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 6px;
+  vertical-align: middle;
 }
-.build-card:hover:not(.locked) { filter: brightness(1.12); border-top-color: #52ffc3; }
-.build-card:active:not(.locked) { transform: translateY(2px); }
-.build-card.locked { opacity: 0.45; cursor: not-allowed; }
-.build-card .t-name { font-weight: 900; font-size: 12.5px; color: #eef7ff; }
-.build-card .t-role { font-size: 11px; color: #9db2cc; line-height: 1.3; }
-.build-card .t-cost {
-  margin-top: 3px;
-  font-weight: 900;
-  font-size: 12.5px;
-  color: #ffd564;
-  padding: 2px 9px;
-  border-radius: 4px;
-  background: #0a0f17;
-  border: 1px solid #354152;
+.level-pip {
+  width: 9px;
+  height: 6px;
+  border-radius: 2px;
+  background: #141c27;
+  border: 1px solid #354459;
+}
+.level-pip.filled {
+  background: #48f5b8;
+  border-color: #8fffd6;
+  box-shadow: 0 0 5px rgba(72, 245, 184, 0.7);
+}
+.level-pip.mk2 {
+  width: 11px;
+  border-color: #5c4b25;
+}
+.level-pip.mk2.filled {
+  background: #ffd564;
+  border-color: #fff0b8;
+  box-shadow: 0 0 6px rgba(255, 213, 100, 0.85);
 }
 
 .tower-stats-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  gap: 6px;
   margin-bottom: 9px;
 }
 
@@ -830,7 +1149,7 @@ canvas#gameCanvas.dragging {
   border-top: 2px solid #05080d;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 4px;
-  padding: 5px 4px;
+  padding: 6px 5px;
   text-align: center;
   box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.92);
 }
@@ -883,8 +1202,8 @@ canvas#gameCanvas.dragging {
 .btn-upgrade,
 .btn-sell {
   flex: 1;
-  min-height: 38px;
-  padding: 6px 9px;
+  min-height: 40px;
+  padding: 6px 10px;
   border-radius: 5px;
   font-weight: 900;
   font-size: 11px;
@@ -908,9 +1227,15 @@ canvas#gameCanvas.dragging {
   border-bottom: 3px solid #061712;
   color: #e0fff4;
 }
+.btn-upgrade.mk2-spike {
+  background: linear-gradient(180deg, #8f5c1a 0%, #5c370b 55%, #382005 100%);
+  border-top-color: #ffd875;
+  border-left-color: #d99529;
+  color: #fff3d1;
+}
 
 .btn-sell {
-  flex: 0.66;
+  flex: 0.58;
   background:
     repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.14) 0 6px, transparent 6px 12px),
     linear-gradient(180deg, #7d2934 0%, #4d161e 55%, #320c12 100%);
@@ -973,7 +1298,7 @@ canvas#gameCanvas.dragging {
 }
 
 /* ============================================================================
-   MOBILE LANDSCAPE (Phones): Slim ~42px Bottom Deck right under thumbs!
+   MOBILE LANDSCAPE (Phones)
    ============================================================================ */
 @media (max-height: 540px) and (orientation: landscape) {
   .deck-bar {
@@ -986,18 +1311,16 @@ canvas#gameCanvas.dragging {
   .deck-key { width: 46px; height: 24px; }
   .key-play { width: 54px; }
   .key-col-bench { display: none; }
-  .wave-preview { display: none; }
+  .slot-thumb { width: 52px; height: 52px; }
   .context-panel {
-    width: 300px;
-    bottom: calc(48px + env(safe-area-inset-bottom));
-    right: max(8px, env(safe-area-inset-right));
-    padding: 9px 10px;
+    bottom: calc(46px + env(safe-area-inset-bottom));
+    padding: 8px 10px;
   }
 }
 
 /* ============================================================================
-   MOBILE PORTRAIT (Phones 360px–680px):
-   Compact VFD on TOP + Map in CENTER + Bottom Broadcast Transport Keys under thumbs!
+   TELEGRAM MINI APP — MOBILE PORTRAIT (Phones 340px–680px)
+   Compact VFD on TOP + Next Wave Strip + Map in CENTER + Centered Build Dock!
    ============================================================================ */
 @media (max-width: 680px) and (orientation: portrait) {
   .deck-bar { display: contents; }
@@ -1006,10 +1329,10 @@ canvas#gameCanvas.dragging {
     order: 1;
     width: 100%;
     height: auto;
-    min-height: 36px;
+    min-height: 38px;
     border-radius: 0;
     justify-content: space-around;
-    padding: max(5px, env(safe-area-inset-top)) 10px 5px;
+    padding: max(6px, env(safe-area-inset-top)) 10px 6px;
     border-left: none;
     border-right: none;
   }
@@ -1017,7 +1340,34 @@ canvas#gameCanvas.dragging {
   .vfd-pause-flag { display: none; }
 
   #stage-wrap { order: 2; flex: 1; }
-  .wave-preview { display: none; }
+
+  /* Keep Next Wave Preview visible in Telegram Portrait! */
+  .wave-preview {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    max-width: none;
+    justify-content: center;
+    padding: 3px 7px;
+    font-size: 9.5px;
+    gap: 4px;
+  }
+
+  .boss-hud {
+    top: 58px;
+  }
+
+  .pause-indicator {
+    top: 58px;
+  }
+
+  .big-wave-btn {
+    bottom: 14px;
+    width: calc(100% - 28px);
+    max-width: 340px;
+    padding: 11px 18px;
+  }
+  .big-wave-main { font-size: 15.5px; }
 
   .transport-cluster {
     order: 3;
@@ -1037,16 +1387,49 @@ canvas#gameCanvas.dragging {
   }
   .key-svg { width: 15px; height: 15px; }
 
-  .context-panel {
+  .audio-popover {
+    right: -48px;
+    width: 224px;
+  }
+
+  .context-panel,
+  .context-panel.build-mode {
     position: fixed;
-    left: 8px;
-    right: 8px;
-    bottom: calc(64px + env(safe-area-inset-bottom));
-    width: auto;
-    max-width: 440px;
-    margin: 0 auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    width: calc(100% - 14px);
+    max-width: 520px;
+    padding: 10px 10px 12px;
     z-index: 30;
   }
+
+  .build-strip {
+    gap: 6px;
+  }
+  .build-slot {
+    padding: 7px 4px 8px;
+  }
+  .slot-thumb {
+    width: 58px;
+    height: 58px;
+  }
+  .slot-name { font-size: 12px; }
+  .slot-role { font-size: 8.5px; }
+  .slot-eff { font-size: 8.5px; }
+
+  .build-confirm-box {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .btn-confirm-build {
+    width: 100%;
+    min-height: 46px;
+    font-size: 13.5px;
+  }
+
   .close-btn { width: 34px; height: 34px; }
   .btn-upgrade, .btn-sell { min-height: 44px; }
 }
